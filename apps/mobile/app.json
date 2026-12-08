@@ -1,0 +1,60 @@
+{
+  "expo": {
+    "name": "360+",
+    "slug": "threesixtyplus",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.gohit360.threesixtyplus",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Scan the site QR code to check in and out, and take site photos.",
+        "NSLocationWhenInUseUsageDescription": "Your location is recorded at site check-in and check-out.",
+        "NSPhotoLibraryUsageDescription": "Attach site photos and documents."
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.gohit360.threesixtyplus",
+      "permissions": [
+        "CAMERA",
+        "ACCESS_FINE_LOCATION"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Scan the site QR code to check in and out, and take site photos."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Your location is recorded at site check-in and check-out."
+        }
+      ],
+      "expo-notifications"
+    ],
+    "scheme": "threesixtyplus",
+    "extra": {
+      "supabaseUrl": "https://YOUR-PROJECT-REF.supabase.co",
+      "supabaseAnonKey": "your-anon-key",
+      "eas": {
+        "projectId": ""
+      }
+    }
+  }
+}

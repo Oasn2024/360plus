@@ -1,0 +1,1 @@
+{"root":["./src/App.tsx","./src/main.tsx","./src/components/QrSign.tsx","./src/components/SignaturePad.tsx","./src/lib/auth.tsx","./src/lib/supabase.ts","./src/pages/Login.tsx","./src/pages/admin/ProjectDetail.tsx","./src/pages/admin/Projects.tsx","./src/pages/admin/Team.tsx","./src/pages/client/ClientHome.tsx","./src/pages/client/ClientProject.tsx"],"version":"5.6.3"}

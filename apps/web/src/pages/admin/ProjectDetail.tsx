@@ -1,0 +1,268 @@
+import { Fragment, useEffect, useState } from "react";
+import { useParams } from "react-router-dom";
+import QrSign from "../../components/QrSign";
+import { can, useAuth } from "../../lib/auth";
+import {
+  daysUntil, errText, fmtDate, fmtTime, money, PROJECT_COLS, signedUrl, supabase, TRADES,
+  type Project, type Stage,
+} from "../../lib/supabase";
+
+type Doc = { id: string; kind: string; name: string; file_path: string; expires_on: string | null; status: string; matches_ids: boolean | null };
+type Vendor = { id: string; company: string; trade: string; email: string; status: string; review_note: string | null; vendor_documents: Doc[] };
+type Assignment = {
+  id: string; stage: Stage; boq_amount: number | null; boq_file_path: string | null; contract_file_path: string | null;
+  contract_signed_at: string | null; signer_name: string | null; mobilized_at: string | null; vendors: Vendor;
+};
+type Visit = { id: string; check_in_at: string; check_out_at: string | null; check_in_lat: number | null; check_in_lng: number | null;
+  delivery_log: string | null; photo_paths: string[]; auto_closed: boolean; vendors: { company: string } };
+type Weekly = { id: string; week_ending: string; percent_complete: number; work_done: string; issues: string | null; next_week: string | null; vendors: { company: string } };
+type Report = { id: string; kind: string; percent_complete: number; summary: string; assigned_at: string; jcf_signed_at: string | null;
+  jcf_signer_name: string | null; jcf_signature_path: string | null; payment_approved_at: string | null };
+
+const STAGE_LABEL: Record<Stage, string> = {
+  boq_due: "BOQ due", boq_review: "BOQ review", contract_to_sign: "Contract to sign",
+  awaiting_mobilization: "Awaiting mobilization", mobilized: "Mobilized",
+};
+const STAGES: Stage[] = ["boq_due", "boq_review", "contract_to_sign", "awaiting_mobilization", "mobilized"];
+
+function progress(a: Assignment) {
+  const v = a.vendors.status;
+  if (v === "invited" || v === "rejected") return 0;
+  if (v === "submitted") return 1;
+  return 2 + STAGES.indexOf(a.stage);
+}
+function statusLabel(a: Assignment) {
+  const v = a.vendors.status;
+  if (v === "invited") return ["Invited", "muted"];
+  if (v === "rejected") return ["Profile returned", "bad"];
+  if (v === "submitted") return ["Profile review", "warn"];
+  return [STAGE_LABEL[a.stage], a.stage === "mobilized" ? "ok" : a.stage.endsWith("review") ? "warn" : "muted"];
+}
+
+export default function ProjectDetail() {
+  const { id } = useParams();
+  const { profile } = useAuth();
+  const [p, setP] = useState<Project | null>(null);
+  const [as, setAs] = useState<Assignment[]>([]);
+  const [visits, setVisits] = useState<Visit[]>([]);
+  const [weekly, setWeekly] = useState<Weekly[]>([]);
+  const [reports, setReports] = useState<Report[]>([]);
+  const [open, setOpen] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
+  const canV = can(profile, "vendors"), canR = can(profile, "reports"), canPay = can(profile, "payments");
+
+  async function load() {
+    const [a, b, c, d, e] = await Promise.all([
+      supabase.from("projects").select(PROJECT_COLS).eq("id", id!).single(),
+      supabase.from("project_vendors")
+        .select("id,stage,boq_amount,boq_file_path,contract_file_path,contract_signed_at,signer_name,mobilized_at,vendors(id,company,trade,email,status,review_note,vendor_documents(id,kind,name,file_path,expires_on,status,matches_ids))")
+        .eq("project_id", id!).order("created_at"),
+      supabase.from("site_visits").select("id,check_in_at,check_out_at,check_in_lat,check_in_lng,delivery_log,photo_paths,auto_closed,vendors(company)")
+        .eq("project_id", id!).order("check_in_at", { ascending: false }).limit(100),
+      supabase.from("weekly_reports").select("id,week_ending,percent_complete,work_done,issues,next_week,vendors(company)")
+        .eq("project_id", id!).order("week_ending", { ascending: false }).limit(100),
+      supabase.from("client_reports").select("id,kind,percent_complete,summary,assigned_at,jcf_signed_at,jcf_signer_name,jcf_signature_path,payment_approved_at")
+        .eq("project_id", id!).order("assigned_at", { ascending: false }),
+    ]);
+    const firstErr = [a, b, c, d, e].find((r) => r.error)?.error;
+    if (firstErr) setMsg({ t: errText(firstErr), err: true });
+    setP(a.data as Project);
+    setAs((b.data ?? []) as unknown as Assignment[]);
+    setVisits((c.data ?? []) as unknown as Visit[]);
+    setWeekly((d.data ?? []) as unknown as Weekly[]);
+    setReports((e.data ?? []) as Report[]);
+  }
+  useEffect(() => { load(); }, [id]);
+
+  async function run(label: string, fn: () => PromiseLike<{ error: unknown }>) {
+    setMsg(null);
+    const { error } = await fn();
+    if (error) setMsg({ t: errText(error), err: true }); else { setMsg({ t: label }); await load(); }
+  }
+  async function openFile(bucket: string, path: string) {
+    const url = await signedUrl(bucket, path);
+    if (url) window.open(url, "_blank", "noopener"); else setMsg({ t: "Could not open file", err: true });
+  }
+
+  async function invite(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget, f = new FormData(form);
+    const { data, error } = await supabase.rpc("invite_vendor", {
+      pid: id, p_company: String(f.get("company")), p_email: String(f.get("email")), p_trade: String(f.get("trade")),
+    });
+    if (error) return setMsg({ t: errText(error), err: true });
+    const sent = await supabase.functions.invoke("send-invite", { body: { assignment_id: data } });
+    setMsg({ t: sent.error ? "Vendor added. Invite email could not be sent; share the app link with them." : `Invite sent to ${f.get("email")}.` });
+    form.reset(); load();
+  }
+
+  async function uploadContract(a: Assignment, file: File) {
+    const path = `${id}/${a.id}/contract-${Date.now()}-${file.name.replace(/[^\w.\-]+/g, "_")}`;
+    const up = await supabase.storage.from("contracts").upload(path, file);
+    if (up.error) return setMsg({ t: errText(up.error), err: true });
+    run("Contract documents uploaded.", () => supabase.from("project_vendors").update({ contract_file_path: path }).eq("id", a.id));
+  }
+
+  async function compile(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    run("Report compiled and shared with the client.", () => supabase.rpc("compile_client_report", {
+      pid: id, p_kind: f.get("kind"), p_summary: String(f.get("summary") || "") || null,
+    }));
+  }
+
+  if (!p) return <p className="mute">Loading…</p>;
+  const active = p.status === "active";
+  const since7 = Date.now() - 7 * 864e5;
+  const onSite = visits.filter((v) => !v.check_out_at).length;
+
+  return (
+    <div>
+      {msg && <div className={`flash ${msg.err ? "err" : ""}`} role="status">{msg.t}</div>}
+      <div className="head">
+        <div>
+          <h1>{p.name}</h1>
+          <p className="mute">{p.address} · Client: {p.client_name} · Work order {p.work_order_ref ?? ""} approved {fmtDate(p.work_order_approved_on)}</p>
+          <div className="facts">
+            <div><span>Contract value</span><b>{money(p.value, p.currency)}</b></div>
+            <div><span>Vendors mobilized</span><b>{as.filter((a) => a.stage === "mobilized").length} of {as.length}</b></div>
+            <div><span>On site now</span><b>{onSite}</b></div>
+            <div><span>Site visits, 7 days</span><b>{visits.filter((v) => new Date(v.check_in_at).getTime() > since7).length}</b></div>
+            <div><span>Client access code</span><b>{p.client_code}</b></div>
+            <div><span>Status</span><b className="cap">{p.status}</b></div>
+          </div>
+          {p.status === "closed" && p.closed_at && <p className="small mute">Closed {fmtDate(p.closed_at)}. Client access ends {fmtDate(new Date(new Date(p.closed_at).getTime() + 30 * 864e5).toISOString())}.</p>}
+        </div>
+        <QrSign project={p} canManage={can(profile, "projects")} />
+      </div>
+
+      <h2>Vendors and contractors</h2>
+      <div className="scroll"><table>
+        <thead><tr><th>Vendor</th><th>Progress</th><th>Status</th><th>Documents</th><th>Action</th></tr></thead>
+        <tbody>
+          {as.map((a) => {
+            const v = a.vendors, [label, tone] = statusLabel(a), n = progress(a);
+            const docs = v.vendor_documents.filter((d) => d.status !== "rejected");
+            const expired = docs.filter((d) => d.expires_on && daysUntil(d.expires_on) < 0).length;
+            const soon = docs.filter((d) => d.expires_on && daysUntil(d.expires_on) >= 0 && daysUntil(d.expires_on) <= 30).length;
+            return (
+              <Fragment key={a.id}>
+                <tr>
+                  <td><b>{v.company}</b><div className="small mute">{TRADES[v.trade]} · {v.email}</div></td>
+                  <td><div className="track">{Array.from({ length: 6 }, (_, i) => <i key={i} className={i < n ? "on" : i === n ? "now" : ""} />)}</div></td>
+                  <td><span className={`stamp ${tone}`}>{label}</span></td>
+                  <td className="small">{docs.length} on file
+                    {expired > 0 && <div className="bad-t">{expired} expired</div>}
+                    {!expired && soon > 0 && <div className="warn-t">{soon} expiring ≤30 days</div>}</td>
+                  <td><button className="ghost small" onClick={() => setOpen(open === a.id ? null : a.id)}>{open === a.id ? "Close" : "Open"}</button></td>
+                </tr>
+                {open === a.id && (
+                  <tr className="expand"><td colSpan={5}>
+                    <div className="cols">
+                      <div>
+                        <h3>Documents</h3>
+                        <ul className="docs">{v.vendor_documents.map((d) => (
+                          <li key={d.id}><button className="link" onClick={() => openFile("vendor-docs", d.file_path)}>{d.name}</button>
+                            <span className="small mute"> · {d.kind.replace("_", " ")}{d.expires_on ? ` · expires ${fmtDate(d.expires_on)}` : ""}{d.kind === "utility_bill" ? (d.matches_ids ? " · matches IDs" : " · does not match IDs") : ""} · {d.status}</span></li>))}
+                          {!v.vendor_documents.length && <li className="mute">Nothing uploaded yet.</li>}
+                        </ul>
+                        {v.status === "submitted" && canV && (
+                          <form className="row-btns" onSubmit={(e) => { e.preventDefault(); const note = String(new FormData(e.currentTarget).get("note") || "");
+                            run(`${v.company} returned for changes.`, () => supabase.rpc("review_vendor", { p_vendor: v.id, approve: false, note })); }}>
+                            <button type="button" onClick={() => run(`${v.company} approved. Contract documents released.`, () => supabase.rpc("review_vendor", { p_vendor: v.id, approve: true }))}>Approve profile</button>
+                            <input name="note" placeholder="Reason to return" /><button className="danger">Return</button>
+                          </form>)}
+                        {v.review_note && <p className="small bad-t">Note sent: {v.review_note}</p>}
+                      </div>
+                      <div>
+                        <h3>Contract</h3>
+                        {a.contract_file_path
+                          ? <p><button className="link" onClick={() => openFile("contracts", a.contract_file_path!)}>Initial contract documents</button></p>
+                          : <p className="small mute">Upload the contract pack; the vendor sees it once approved.</p>}
+                        {canV && active && <label className="small">Upload contract pack<input type="file" accept=".pdf,.zip,.docx" onChange={(e) => e.target.files?.[0] && uploadContract(a, e.target.files[0])} /></label>}
+                        {a.boq_amount != null && <p>BOQ {money(a.boq_amount, p.currency)} {a.boq_file_path && <button className="link" onClick={() => openFile("contracts", a.boq_file_path!)}>view file</button>}</p>}
+                        {a.stage === "boq_review" && canV && (
+                          <div className="row-btns">
+                            <button onClick={() => run("BOQ approved.", () => supabase.rpc("review_boq", { assignment: a.id, approve: true }))}>Approve BOQ</button>
+                            <button className="danger" onClick={() => run("BOQ returned.", () => supabase.rpc("review_boq", { assignment: a.id, approve: false, note: "Please revise and resubmit." }))}>Return BOQ</button>
+                          </div>)}
+                        {a.contract_signed_at && <p className="small">Signed by {a.signer_name} on {fmtDate(a.contract_signed_at)}</p>}
+                        {a.stage === "awaiting_mobilization" && canV && (
+                          <form onSubmit={(e) => { e.preventDefault(); const plan = String(new FormData(e.currentTarget).get("plan"));
+                            run(`Mobilization plan issued to ${v.company}.`, () => supabase.rpc("issue_mobilization", { assignment: a.id, plan })); }} className="stack-form">
+                            <label>Mobilization plan<textarea name="plan" required placeholder="Start date, site access, schedule, safety rules" /></label>
+                            <button>Issue mobilization plan</button>
+                          </form>)}
+                        {a.mobilized_at && <p className="small">Mobilized {fmtDate(a.mobilized_at)}</p>}
+                      </div>
+                    </div>
+                  </td></tr>)}
+              </Fragment>);
+          })}
+          {!as.length && <tr><td colSpan={5} className="mute">No vendors yet.</td></tr>}
+        </tbody>
+      </table></div>
+      {active && canV && (
+        <form onSubmit={invite} className="inline-form">
+          <label>Company<input name="company" required /></label>
+          <label>Email<input name="email" type="email" required /></label>
+          <label>Trade<select name="trade">{Object.entries(TRADES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
+          <button className="ghost">Invite approved vendor</button>
+        </form>)}
+
+      <h2>Site activity <span className="small mute">· Admin only</span></h2>
+      <div className="scroll"><table>
+        <thead><tr><th>Vendor</th><th>Check-in</th><th>Check-out</th><th>Location</th><th>Delivery log</th><th>Photos</th></tr></thead>
+        <tbody>{visits.map((v) => (
+          <tr key={v.id}>
+            <td><b>{v.vendors.company}</b></td>
+            <td className="nowrap">{fmtTime(v.check_in_at)}</td>
+            <td className="nowrap">{v.check_out_at ? fmtTime(v.check_out_at) : <span className="stamp ok">On site</span>}{v.auto_closed && <div className="small warn-t">Auto-closed</div>}</td>
+            <td className="small">{v.check_in_lat != null ? `${v.check_in_lat.toFixed(4)}, ${v.check_in_lng!.toFixed(4)}` : "—"}</td>
+            <td>{v.delivery_log ?? "—"}</td>
+            <td>{v.photo_paths.map((ph, i) => <button key={ph} className="link small" onClick={() => openFile("site-photos", ph)}>Photo {i + 1} </button>)}</td>
+          </tr>))}
+          {!visits.length && <tr><td colSpan={6} className="mute">No QR check-ins yet.</td></tr>}
+        </tbody>
+      </table></div>
+
+      <h2>Weekly progress reports</h2>
+      <div className="scroll"><table>
+        <thead><tr><th>Vendor</th><th>Week ending</th><th>Complete</th><th>Work done</th><th>Issues</th><th>Next week</th></tr></thead>
+        <tbody>{weekly.map((w) => (
+          <tr key={w.id}><td><b>{w.vendors.company}</b></td><td className="nowrap">{fmtDate(w.week_ending)}</td><td><b>{w.percent_complete}%</b></td>
+            <td>{w.work_done}</td><td>{w.issues ?? "—"}</td><td>{w.next_week ?? "—"}</td></tr>))}
+          {!weekly.length && <tr><td colSpan={6} className="mute">No weekly reports yet.</td></tr>}
+        </tbody>
+      </table></div>
+
+      <h2>Client reports and closeout</h2>
+      {reports.map((r) => <ReportCard key={r.id} r={r} canPay={canPay} onPay={() => run("Payment approved.", () => supabase.rpc("approve_payment", { report: r.id }))} />)}
+      {active && canR && (
+        <form onSubmit={compile} className="panel stack-form">
+          <p className="small mute">Compiling takes each vendor's latest weekly report and shares one report with {p.client_name}. A completion report asks the client to sign the Job Completion Form, which closes the project.</p>
+          <label>Report type<select name="kind"><option value="progress">Progress report</option><option value="completion">Completion report (client signs JCF)</option></select></label>
+          <label>Summary for the client (optional, otherwise built from vendor reports)<textarea name="summary" /></label>
+          <div><button>Compile and share with client</button></div>
+        </form>)}
+    </div>
+  );
+}
+
+function ReportCard({ r, canPay, onPay }: { r: Report; canPay: boolean; onPay: () => void }) {
+  const [sig, setSig] = useState<string | null>(null);
+  useEffect(() => { if (r.jcf_signature_path) signedUrl("signatures", r.jcf_signature_path).then((u) => setSig(u ?? null)); }, [r.jcf_signature_path]);
+  return (
+    <div className="panel report">
+      <div className="titlebar"><b>{r.kind === "completion" ? "Completion report" : "Progress report"} · {r.percent_complete}%</b><span className="small mute">Shared {fmtDate(r.assigned_at)}</span></div>
+      <p className="pre">{r.summary}</p>
+      {r.kind === "completion" && !r.jcf_signed_at && <span className="stamp warn">Waiting for client JCF signature</span>}
+      {r.jcf_signed_at && (
+        <div className="cols">
+          <div><p className="small">JCF signed by {r.jcf_signer_name} on {fmtDate(r.jcf_signed_at)}</p>{sig && <img className="sigimg" src={sig} alt="Client signature" />}</div>
+          <div>{r.payment_approved_at ? <span className="stamp ok">Payment approved {fmtDate(r.payment_approved_at)}</span>
+            : canPay ? <button onClick={onPay}>Approve payment</button> : <p className="small mute">Payment approval needs the Super Admin or an Admin with payment access.</p>}</div>
+        </div>)}
+    </div>
+  );
+}

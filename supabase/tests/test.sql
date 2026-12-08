@@ -1,0 +1,145 @@
+-- Local test of the migration against plain Postgres with a minimal stand-in for Supabase's auth and storage schemas.
+-- Run: psql -v ON_ERROR_STOP=1 -f stub.sql -f ../migrations/*.sql -f test.sql
+\set QUIET on
+\pset format unaligned
+\pset tuples_only on
+
+create or replace function pg_temp.as_user(uid uuid) returns void language plpgsql as $$
+begin
+  perform set_config('request.jwt.claim.sub', coalesce(uid::text, ''), false);
+  execute 'set role authenticated';
+end $$;
+
+create or replace function pg_temp.expect_error(q text, msg text) returns text language plpgsql as $$
+begin
+  execute q;
+  raise exception 'EXPECTED ERROR "%" but query succeeded: %', msg, q;
+exception when others then
+  if sqlerrm not like '%' || msg || '%' then raise exception 'Wrong error for %: got "%"', q, sqlerrm; end if;
+  return 'ok: ' || msg;
+end $$;
+
+-- users: super admin, admin with no perms, vendor, client
+insert into auth.users (id, email, email_confirmed_at) values
+  ('00000000-0000-0000-0000-000000000001', 'tola@gohit360.example', now()),
+  ('00000000-0000-0000-0000-000000000002', 'dayo@gohit360.example', now()),
+  ('00000000-0000-0000-0000-000000000004', 'client@adeyemi.example', now());
+update public.profiles set role = 'admin', is_super_admin = true where id = '00000000-0000-0000-0000-000000000001';
+update public.profiles set role = 'admin' where id = '00000000-0000-0000-0000-000000000002';
+
+-- super admin creates project
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+insert into public.projects (id, name, address, client_name, value, currency, work_order_approved_on, site_lat, site_lng)
+values ('10000000-0000-0000-0000-000000000001', 'Lekki Office Block', '14 Admiralty Way', 'Adeyemi Holdings', 1250000, 'USD', current_date, 6.4413, 3.4722);
+select 'project created, code ' || client_code from public.projects;
+select 'invite ' || (public.invite_vendor('10000000-0000-0000-0000-000000000001', 'Volt Line', 'ops@voltline.example', 'electrical') is not null);
+reset role;
+
+-- admin without perms is blocked
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select pg_temp.expect_error($q$select public.invite_vendor('10000000-0000-0000-0000-000000000001','X','x@x.example','hvac')$q$, 'No permission');
+select pg_temp.expect_error($q$select public.set_admin_perms('00000000-0000-0000-0000-000000000002','{"vendors":true}')$q$, 'Super Admin only');
+reset role;
+
+-- vendor signs up with the invited email -> linked automatically
+insert into auth.users (id, email, email_confirmed_at) values ('00000000-0000-0000-0000-000000000003', 'OPS@voltline.example', now());
+select 'vendor role: ' || role from public.profiles where id = '00000000-0000-0000-0000-000000000003';
+
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select pg_temp.expect_error('select qr_token from public.projects', 'permission denied');
+select 'vendor sees projects: ' || count(*) from public.projects;
+select pg_temp.expect_error('select public.submit_vendor_profile()', 'Verify your mobile number');
+reset role;
+update auth.users set phone = '+2348035550142', phone_confirmed_at = now() where id = '00000000-0000-0000-0000-000000000003';
+
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+insert into public.vendor_documents (vendor_id, kind, name, file_path, expires_on)
+values (public.my_vendor_id(), 'certification', 'Electrical licence', 'x/cert.pdf', current_date + 200),
+       (public.my_vendor_id(), 'government_id', 'NIN', 'x/nin.jpg', current_date + 900);
+select pg_temp.expect_error('select public.submit_vendor_profile()', 'two valid government IDs');
+insert into public.vendor_documents (vendor_id, kind, name, file_path, expires_on)
+values (public.my_vendor_id(), 'government_id', 'Passport', 'x/pp.jpg', current_date + 1500);
+select pg_temp.expect_error('select public.submit_vendor_profile()', 'utility bill');
+insert into public.vendor_documents (vendor_id, kind, name, file_path, matches_ids)
+values (public.my_vendor_id(), 'utility_bill', 'PHCN bill', 'x/bill.pdf', true);
+select public.submit_vendor_profile();
+select 'vendor status: ' || status from public.vendors;
+select pg_temp.expect_error($q$select public.submit_boq((select id from public.project_vendors), 180000, null)$q$, 'not approved');
+reset role;
+
+-- admin approves; vendor submits BOQ; admin approves BOQ; vendor signs; admin mobilizes
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.review_vendor((select id from public.vendors), true);
+select 'notifications for super admin: ' || count(*) from public.notifications;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select public.submit_boq((select id from public.project_vendors), 180000, null);
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.review_boq((select id from public.project_vendors), true);
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select pg_temp.expect_error($q$select public.check_in((select qr_token from public.projects limit 1), 6.4413, 3.4722)$q$, 'permission denied');
+select public.sign_contract((select id from public.project_vendors), 'Musa Bello', '00000000-0000-0000-0000-000000000003/sig.png');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.issue_mobilization((select id from public.project_vendors), 'Start Monday 7:30 am.');
+select 'stage: ' || stage from public.project_vendors;
+reset role;
+
+-- check-in rules: wrong place, success, double check-in, check-out
+create temp table qr as select qr_token, client_code from public.projects;
+grant select on qr to authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.60, 3.35)', 'not at the site');
+select 'checked in: ' || (public.check_in((select qr_token from qr), 6.4414, 3.4723) is not null);
+select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.4414, 3.4723)', 'already checked in');
+select 'checked out: ' || (public.check_out((select qr_token from qr), 6.4414, 3.4723, 'Conduit on level 3', '{}') is not null);
+insert into public.weekly_reports (project_id, vendor_id, week_ending, percent_complete, work_done)
+values ('10000000-0000-0000-0000-000000000001', public.my_vendor_id(), public.current_week_ending('10000000-0000-0000-0000-000000000001'), 100, 'All wiring complete');
+reset role;
+
+-- expired document blocks check-in
+update public.vendor_documents set expires_on = current_date - 1 where name = 'Electrical licence';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.4414, 3.4723)', 'expired');
+reset role;
+update public.vendor_documents set expires_on = current_date + 200 where name = 'Electrical licence';
+
+-- client redeems code, admin compiles completion report, client signs JCF -> project closes
+select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
+select 'client before redeem sees: ' || count(*) from public.projects;
+select 'redeemed: ' || (public.redeem_client_code((select lower(client_code) from qr)) is not null);
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
+select pg_temp.expect_error($q$select public.redeem_client_code('GH-NOPE')$q$, 'No active project');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
+select 'client sees projects: ' || count(*) from public.projects;
+select 'client sees vendors table rows: ' || count(*) from public.vendors;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select 'report compiled: ' || (public.compile_client_report('10000000-0000-0000-0000-000000000001', 'completion') is not null);
+select 'report pct: ' || percent_complete || ', contractors: ' || array_to_string(contractors, ', ') from public.client_reports;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
+select 'contractors: ' || string_agg(company, ', ') from public.project_contractors('10000000-0000-0000-0000-000000000001');
+select public.sign_jcf((select id from public.client_reports), 'A. Adeyemi', '00000000-0000-0000-0000-000000000004/jcf.png');
+select 'project after JCF: ' || status || ', qr_active=' || qr_active from public.projects;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select 'vendor sees closed project: ' || count(*) from public.projects;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.approve_payment((select id from public.client_reports));
+select public.set_admin_perms('00000000-0000-0000-0000-000000000002', '{"vendors": true}');
+reset role;
+
+-- 30 days later: archived, client loses access
+update public.projects set closed_at = now() - interval '31 days';
+select public.daily_maintenance();
+select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
+select 'client sees after 30 days: ' || count(*) from public.projects;
+reset role;
+select 'final status: ' || status from public.projects;
+select 'ALL TESTS PASSED';

@@ -4,7 +4,17 @@ const url = import.meta.env.VITE_SUPABASE_URL as string;
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
 if (!url || !key) console.error("Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY in apps/web/.env");
 
-export const supabase = createClient(url ?? "http://localhost", key ?? "missing");
+// supabase-js shares one browser-wide lock across every open tab. If any tab gets stuck holding it
+// (for example a tab opened from a sign-in email that is still running older code), every other tab
+// waits forever on "Loading…". Use a lock that only orders calls inside this tab instead.
+let tail: Promise<unknown> = Promise.resolve();
+async function tabLock<R>(_name: string, _timeout: number, fn: () => Promise<R>): Promise<R> {
+  const run = tail.then(fn, fn);
+  tail = run.catch(() => undefined);
+  return run;
+}
+
+export const supabase = createClient(url ?? "http://localhost", key ?? "missing", { auth: { lock: tabLock } });
 
 export type Role = "admin" | "vendor" | "client";
 export type Perms = { projects: boolean; vendors: boolean; reports: boolean; payments: boolean };

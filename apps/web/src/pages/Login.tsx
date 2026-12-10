@@ -11,7 +11,7 @@ export default function Login() {
 
   async function send(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setMsg(null);
-    const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: true } });
+    const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: true, emailRedirectTo: window.location.origin } });
     setBusy(false);
     if (error) setMsg(errText(error)); else setSent(true);
   }

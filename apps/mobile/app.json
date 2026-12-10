@@ -50,8 +50,8 @@
     ],
     "scheme": "threesixtyplus",
     "extra": {
-      "supabaseUrl": "https://YOUR-PROJECT-REF.supabase.co",
-      "supabaseAnonKey": "your-anon-key",
+      "supabaseUrl": "https://ngivmgtziluzpisequew.supabase.co",
+      "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5naXZtZ3R6aWx1enBpc2VxdWV3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3Nzg1NTAsImV4cCI6MjExMjM1NDU1MH0.4sR-e12VHtF-YZKVnE-yeqtzFoXsuFW1wSjJGmPV_6w",
       "eas": {
         "projectId": ""
       }

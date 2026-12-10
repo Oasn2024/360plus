@@ -12,14 +12,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function loadProfile(s: Session | null) {
     if (!s) { setProfile(null); setLoading(false); return; }
-    const { data } = await supabase.from("profiles").select("id,role,full_name,email,is_super_admin,perms").eq("id", s.user.id).single();
+    const { data, error } = await supabase.from("profiles").select("id,role,full_name,email,is_super_admin,perms").eq("id", s.user.id).maybeSingle();
+    if (error) console.error("Could not load profile:", error.message);
     setProfile(data as Profile | null);
     setLoading(false);
   }
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => { setSession(data.session); loadProfile(data.session); });
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => { setSession(s); loadProfile(s); });
+    // Supabase calls made inside this callback can hang the client (it holds an auth lock while the
+    // callback runs), which left the app stuck on "Loading…" after sign-in. Defer them.
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => { setSession(s); setTimeout(() => loadProfile(s), 0); });
     return () => sub.subscription.unsubscribe();
   }, []);
 

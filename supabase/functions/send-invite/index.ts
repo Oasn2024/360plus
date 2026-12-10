@@ -47,7 +47,7 @@ Deno.serve(async (req) => {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
-      from: Deno.env.get("EMAIL_FROM") ?? "360+ <notifications@example.com>",
+      from: Deno.env.get("EMAIL_FROM") ?? "360+ <noreply@mail.saltechapps.com>",
       to: v.email,
       subject: `You're invited to ${p.name} on 360+`,
       text,

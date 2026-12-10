@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import QrSign from "../../components/QrSign";
 import { can, useAuth } from "../../lib/auth";
+import { buildCompletionPdf } from "../../lib/completionPdf";
 import {
   daysUntil, errText, fmtDate, fmtTime, money, PROJECT_COLS, signedUrl, supabase, TRADES,
   type Project, type Stage,
@@ -16,8 +17,9 @@ type Assignment = {
 type Visit = { id: string; check_in_at: string; check_out_at: string | null; check_in_lat: number | null; check_in_lng: number | null;
   delivery_log: string | null; photo_paths: string[]; auto_closed: boolean; vendors: { company: string } };
 type Weekly = { id: string; week_ending: string; percent_complete: number; work_done: string; issues: string | null; next_week: string | null; vendors: { company: string } };
-type Report = { id: string; kind: string; percent_complete: number; summary: string; assigned_at: string; jcf_signed_at: string | null;
-  jcf_signer_name: string | null; jcf_signature_path: string | null; payment_approved_at: string | null };
+type Report = { id: string; kind: string; percent_complete: number; summary: string; contractors: string[]; assigned_at: string; jcf_signed_at: string | null;
+  jcf_signer_name: string | null; jcf_signature_path: string | null; payment_approved_at: string | null;
+  pdf_path: string | null; balance_due: number | null; issued_at: string | null; payment_due_on: string | null; balance_paid_at: string | null };
 
 const STAGE_LABEL: Record<Stage, string> = {
   boq_due: "BOQ due", boq_review: "BOQ review", contract_to_sign: "Contract to sign",
@@ -61,7 +63,7 @@ export default function ProjectDetail() {
         .eq("project_id", id!).order("check_in_at", { ascending: false }).limit(100),
       supabase.from("weekly_reports").select("id,week_ending,percent_complete,work_done,issues,next_week,vendors(company)")
         .eq("project_id", id!).order("week_ending", { ascending: false }).limit(100),
-      supabase.from("client_reports").select("id,kind,percent_complete,summary,assigned_at,jcf_signed_at,jcf_signer_name,jcf_signature_path,payment_approved_at")
+      supabase.from("client_reports").select("id,kind,percent_complete,summary,contractors,assigned_at,jcf_signed_at,jcf_signer_name,jcf_signature_path,payment_approved_at,pdf_path,balance_due,issued_at,payment_due_on,balance_paid_at")
         .eq("project_id", id!).order("assigned_at", { ascending: false }),
     ]);
     const firstErr = [a, b, c, d, e].find((r) => r.error)?.error;
@@ -111,6 +113,19 @@ export default function ProjectDetail() {
     }));
   }
 
+  async function issue(r: Report, balance: number) {
+    if (!p) return;
+    setMsg(null);
+    try {
+      const blob = await buildCompletionPdf(p, r, balance);
+      const path = `${p.id}/completion-${r.id}.pdf`;
+      const up = await supabase.storage.from("project-docs").upload(path, blob, { contentType: "application/pdf", upsert: false });
+      if (up.error && !/exists/i.test(up.error.message)) return setMsg({ t: errText(up.error), err: true });
+      run(`Completion report emailed to ${p.client_rep_email} with all Admins copied. Payment is due in 30 days.`,
+        () => supabase.rpc("issue_completion_report", { report: r.id, p_pdf_path: path, p_balance: balance }));
+    } catch (e) { setMsg({ t: errText(e), err: true }); }
+  }
+
   if (!p) return <p className="mute">Loading…</p>;
   const active = p.status === "active";
   const since7 = Date.now() - 7 * 864e5;
@@ -123,8 +138,12 @@ export default function ProjectDetail() {
         <div>
           <h1>{p.name}</h1>
           <p className="mute">{p.address} · Client: {p.client_name} · Work order {p.work_order_ref ?? ""} approved {fmtDate(p.work_order_approved_on)}</p>
+          <p className="small">Client representative: {p.client_rep_name ?? "—"}{p.client_rep_email ? ` · ${p.client_rep_email}` : ""}
+            {p.approval_doc_path
+              ? <> · <button className="link" onClick={() => openFile("project-docs", p.approval_doc_path!)}>Signed approval document</button></>
+              : <span className="warn-t"> · No approval document on file</span>}</p>
           <div className="facts">
-            <div><span>Contract value</span><b>{money(p.value, p.currency)}</b></div>
+            <div><span>Total project cost</span><b>{money(p.value, p.currency)}</b></div>
             <div><span>Vendors mobilized</span><b>{as.filter((a) => a.stage === "mobilized").length} of {as.length}</b></div>
             <div><span>On site now</span><b>{onSite}</b></div>
             <div><span>Site visits, 7 days</span><b>{visits.filter((v) => new Date(v.check_in_at).getTime() > since7).length}</b></div>
@@ -237,7 +256,10 @@ export default function ProjectDetail() {
       </table></div>
 
       <h2>Client reports and closeout</h2>
-      {reports.map((r) => <ReportCard key={r.id} r={r} canPay={canPay} onPay={() => run("Payment approved.", () => supabase.rpc("approve_payment", { report: r.id }))} />)}
+      {reports.map((r) => <ReportCard key={r.id} r={r} p={p} canPay={canPay} canIssue={canR}
+        onPay={() => run("Payment approved.", () => supabase.rpc("approve_payment", { report: r.id }))}
+        onBalancePaid={() => run("Balance recorded as paid. Reminders stopped.", () => supabase.rpc("record_balance_paid", { report: r.id }))}
+        onIssue={(balance) => issue(r, balance)} onOpen={(path) => openFile("project-docs", path)} />)}
       {active && canR && (
         <form onSubmit={compile} className="panel stack-form">
           <p className="small mute">Compiling takes each vendor's latest weekly report and shares one report with {p.client_name}. A completion report asks the client to sign the Job Completion Form, which closes the project.</p>
@@ -249,14 +271,42 @@ export default function ProjectDetail() {
   );
 }
 
-function ReportCard({ r, canPay, onPay }: { r: Report; canPay: boolean; onPay: () => void }) {
+function ReportCard({ r, p, canPay, canIssue, onPay, onBalancePaid, onIssue, onOpen }: {
+  r: Report; p: Project; canPay: boolean; canIssue: boolean; onPay: () => void; onBalancePaid: () => void;
+  onIssue: (balance: number) => void; onOpen: (path: string) => void;
+}) {
   const [sig, setSig] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   useEffect(() => { if (r.jcf_signature_path) signedUrl("signatures", r.jcf_signature_path).then((u) => setSig(u ?? null)); }, [r.jcf_signature_path]);
+  const left = r.payment_due_on ? daysUntil(r.payment_due_on) : null;
   return (
     <div className="panel report">
       <div className="titlebar"><b>{r.kind === "completion" ? "Completion report" : "Progress report"} · {r.percent_complete}%</b><span className="small mute">Shared {fmtDate(r.assigned_at)}</span></div>
       <p className="pre">{r.summary}</p>
-      {r.kind === "completion" && !r.jcf_signed_at && <span className="stamp warn">Waiting for client JCF signature</span>}
+      {r.kind === "completion" && !r.issued_at && (canIssue ? (
+        <form className="inline-form" onSubmit={async (e) => {
+          e.preventDefault(); setBusy(true);
+          await onIssue(Number(new FormData(e.currentTarget).get("balance"))); setBusy(false);
+        }}>
+          <label>Balance due ({p.currency})<input name="balance" type="number" min="0" step="0.01" required /></label>
+          <button disabled={busy || !p.client_rep_email}>{busy ? "Sending…" : "Generate PDF and email client"}</button>
+          <p className="small mute">Emails the completion report to {p.client_rep_email ?? "the client representative (add one first)"} with every Admin copied. Payment is due in 30 days, with reminders on day 14 and day 29.</p>
+        </form>) : <span className="stamp warn">Completion report not yet issued</span>)}
+      {r.issued_at && (
+        <div className="cols">
+          <div>
+            <p className="small">Emailed {fmtDate(r.issued_at)} · {r.pdf_path && <button className="link" onClick={() => onOpen(r.pdf_path!)}>Download PDF</button>}</p>
+            <p>Balance due <b>{money(r.balance_due ?? 0, p.currency)}</b> by <b>{fmtDate(r.payment_due_on)}</b></p>
+          </div>
+          <div>{r.balance_paid_at ? <span className="stamp ok">Balance paid {fmtDate(r.balance_paid_at)}</span>
+            : <>
+                <span className={`stamp ${left !== null && left < 0 ? "bad" : left !== null && left <= 16 ? "warn" : "muted"}`}>
+                  {left === null ? "" : left < 0 ? `Overdue by ${-left} days` : `${left} days left`}</span>
+                {canPay && <div><button className="ghost small" onClick={onBalancePaid}>Mark balance paid</button></div>}
+              </>}
+          </div>
+        </div>)}
+      {r.kind === "completion" && !r.jcf_signed_at && r.issued_at && <span className="stamp warn">Waiting for client JCF signature</span>}
       {r.jcf_signed_at && (
         <div className="cols">
           <div><p className="small">JCF signed by {r.jcf_signer_name} on {fmtDate(r.jcf_signed_at)}</p>{sig && <img className="sigimg" src={sig} alt="Client signature" />}</div>

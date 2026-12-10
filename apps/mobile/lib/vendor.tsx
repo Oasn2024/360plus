@@ -46,7 +46,7 @@ export function VendorProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => { setSession(data.session); reload(); });
-    const { data } = supabase.auth.onAuthStateChange((_e, s) => { setSession(s); reload(); });
+    const { data } = supabase.auth.onAuthStateChange((_e, s) => { setSession(s); setTimeout(reload, 0); }); // deferred: Supabase calls inside this callback can hang
     return () => data.subscription.unsubscribe();
   }, [reload]);
 

@@ -17,10 +17,11 @@ export type Project = {
   value: number; currency: "USD" | "NGN"; timezone: string; site_lat: number | null; site_lng: number | null;
   work_order_ref: string | null; work_order_approved_on: string; status: "active" | "closed" | "archived";
   qr_active: boolean; created_at: string; closed_at: string | null;
+  client_rep_name: string | null; client_rep_email: string | null; approval_doc_path: string | null;
 };
 // projects.qr_token is not readable by apps; always select these columns explicitly.
 export const PROJECT_COLS =
-  "id,name,address,client_name,client_code,value,currency,timezone,site_lat,site_lng,work_order_ref,work_order_approved_on,status,qr_active,created_at,closed_at";
+  "id,name,address,client_name,client_code,value,currency,timezone,site_lat,site_lng,work_order_ref,work_order_approved_on,status,qr_active,created_at,closed_at,client_rep_name,client_rep_email,approval_doc_path";
 
 export type Stage = "boq_due" | "boq_review" | "contract_to_sign" | "awaiting_mobilization" | "mobilized";
 export const TRADES: Record<string, string> = {
@@ -48,3 +49,5 @@ export async function signedUrl(bucket: string, path: string) {
 export function qrPayload(token: string) {
   return `threesixtyplus://scan?t=${token}`;
 }
+
+export const safeName = (name: string) => name.replace(/[^\w.\-]+/g, "_");

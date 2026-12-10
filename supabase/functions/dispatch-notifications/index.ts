@@ -1,5 +1,5 @@
 // Sends pending notifications as Expo push messages, and as email for the kinds that need it.
-// Called every 5 minutes by pg_cron (see supabase/cron.sql). Needs secrets: RESEND_API_KEY, EMAIL_FROM.
+// Called every 5 minutes by pg_cron (see supabase/cron.sql). Needs secret RESEND_API_KEY; EMAIL_FROM is optional.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
 const EMAIL_KINDS = new Set([
@@ -10,9 +10,11 @@ const EMAIL_KINDS = new Set([
 Deno.serve(async (req) => {
   const auth = req.headers.get("Authorization") ?? "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  if (auth !== `Bearer ${serviceKey}`) return new Response("Forbidden", { status: 403 });
-
   const db = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey);
+  // pg_cron sends the cron secret from Vault; a direct call with the service key also works.
+  const token = auth.replace(/^Bearer\s+/i, "");
+  const ok = token && (token === serviceKey || (await db.rpc("check_cron_secret", { s: token })).data === true);
+  if (!ok) return new Response("Forbidden", { status: 403 });
   const { data: pending, error } = await db
     .from("notifications")
     .select("id, user_id, kind, title, body, profiles(email)")
@@ -40,7 +42,7 @@ Deno.serve(async (req) => {
 
   // Email (Resend free plan: 100/day), only for kinds that matter
   const resendKey = Deno.env.get("RESEND_API_KEY");
-  const from = Deno.env.get("EMAIL_FROM") ?? "360+ <notifications@example.com>";
+  const from = Deno.env.get("EMAIL_FROM") ?? "360+ <noreply@mail.saltechapps.com>";
   let emailed = 0;
   if (resendKey) {
     for (const n of pending) {
@@ -67,7 +69,7 @@ Deno.serve(async (req) => {
 async function sendOutbound(db: any) {
   const resendKey = Deno.env.get("RESEND_API_KEY");
   if (!resendKey) return 0;
-  const from = Deno.env.get("EMAIL_FROM") ?? "360+ <notifications@example.com>";
+  const from = Deno.env.get("EMAIL_FROM") ?? "360+ <noreply@mail.saltechapps.com>";
   const { data: rows } = await db.from("outbound_emails")
     .select("id, to_email, cc, subject, body, attachment_bucket, attachment_path, attachment_name")
     .is("sent_at", null).is("error", null).order("created_at").limit(50);

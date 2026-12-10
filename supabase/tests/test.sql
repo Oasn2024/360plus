@@ -29,8 +29,14 @@ update public.profiles set role = 'admin' where id = '00000000-0000-0000-0000-00
 
 -- super admin creates project
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
-insert into public.projects (id, name, address, client_name, value, currency, work_order_approved_on, site_lat, site_lng)
-values ('10000000-0000-0000-0000-000000000001', 'Lekki Office Block', '14 Admiralty Way', 'Adeyemi Holdings', 1250000, 'USD', current_date, 6.4413, 3.4722);
+select pg_temp.expect_error($q$insert into public.projects (name, address, client_name, value, work_order_approved_on, client_rep_email)
+  values ('X', 'Y', 'Z', 100, current_date, 'rep@adeyemi.example')$q$, 'projects_approval_doc_required');
+select pg_temp.expect_error($q$insert into public.projects (name, address, client_name, value, work_order_approved_on, client_rep_email, approval_doc_path)
+  values ('X', 'Y', 'Z', 0, current_date, 'rep@adeyemi.example', 'a/approval.pdf')$q$, 'projects_value_positive');
+insert into public.projects (id, name, address, client_name, value, currency, work_order_approved_on, site_lat, site_lng,
+  client_rep_name, client_rep_email, approval_doc_path)
+values ('10000000-0000-0000-0000-000000000001', 'Lekki Office Block', '14 Admiralty Way', 'Adeyemi Holdings', 1250000, 'USD', current_date, 6.4413, 3.4722,
+  'Bisi Adeyemi', 'rep@adeyemi.example', '10000000-0000-0000-0000-000000000001/approval.pdf');
 select 'project created, code ' || client_code from public.projects;
 select 'invite ' || (public.invite_vendor('10000000-0000-0000-0000-000000000001', 'Volt Line', 'ops@voltline.example', 'electrical') is not null);
 reset role;
@@ -121,7 +127,30 @@ reset role;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
 select 'report compiled: ' || (public.compile_client_report('10000000-0000-0000-0000-000000000001', 'completion') is not null);
 select 'report pct: ' || percent_complete || ', contractors: ' || array_to_string(contractors, ', ') from public.client_reports;
+select public.issue_completion_report((select id from public.client_reports), '10000000-0000-0000-0000-000000000001/completion.pdf', 250000);
+select pg_temp.expect_error($q$select public.issue_completion_report((select id from public.client_reports), 'x.pdf', 1)$q$, 'already issued');
 reset role;
+select 'completion email to ' || to_email || ' cc ' || array_to_string(cc, ',') || ' attach ' || attachment_path from public.outbound_emails;
+select 'due in days: ' || (payment_due_on - current_date) from public.client_reports;
+-- day 14 and day 29 reminders, each once
+update public.client_reports set issued_at = now() - interval '14 days';
+select public.balance_payment_reminders(); select public.balance_payment_reminders();
+update public.client_reports set issued_at = now() - interval '29 days';
+select public.balance_payment_reminders();
+update public.client_reports set issued_at = now() - interval '20 days';
+select public.balance_payment_reminders();
+select 'emails queued: ' || string_agg(kind, ',' order by kind) from public.outbound_emails;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
+select pg_temp.expect_error('select public.record_balance_paid((select id from public.client_reports))', 'No permission');
+select 'client sees outbound emails: ' || count(*) from public.outbound_emails;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.record_balance_paid((select id from public.client_reports));
+reset role;
+update public.client_reports set issued_at = now() - interval '29 days';
+delete from public.outbound_emails where kind = 'balance_reminder_29';
+select public.balance_payment_reminders();
+select 'reminders after paid: ' || count(*) from public.outbound_emails where kind = 'balance_reminder_29';
 select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
 select 'contractors: ' || string_agg(company, ', ') from public.project_contractors('10000000-0000-0000-0000-000000000001');
 select public.sign_jcf((select id from public.client_reports), 'A. Adeyemi', '00000000-0000-0000-0000-000000000004/jcf.png');

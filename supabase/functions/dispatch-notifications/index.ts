@@ -20,7 +20,8 @@ Deno.serve(async (req) => {
     .order("created_at")
     .limit(200);
   if (error) return new Response(error.message, { status: 500 });
-  if (!pending?.length) return Response.json({ sent: 0 });
+  const direct = await sendOutbound(db);
+  if (!pending?.length) return Response.json({ sent: 0, direct });
 
   const userIds = [...new Set(pending.map((n) => n.user_id))];
   const { data: tokens } = await db.from("push_tokens").select("token, user_id").in("user_id", userIds);
@@ -57,5 +58,44 @@ Deno.serve(async (req) => {
 
   await db.from("notifications").update({ dispatched_at: new Date().toISOString() })
     .in("id", pending.map((n) => n.id));
-  return Response.json({ sent: pending.length, push: messages.length, emailed });
+  return Response.json({ sent: pending.length, push: messages.length, emailed, direct });
 });
+
+// Emails to people who may not have an account (client representative), with Admins cc'd and the
+// completion report PDF attached. Queued by issue_completion_report() and the daily reminders.
+// deno-lint-ignore no-explicit-any
+async function sendOutbound(db: any) {
+  const resendKey = Deno.env.get("RESEND_API_KEY");
+  if (!resendKey) return 0;
+  const from = Deno.env.get("EMAIL_FROM") ?? "360+ <notifications@example.com>";
+  const { data: rows } = await db.from("outbound_emails")
+    .select("id, to_email, cc, subject, body, attachment_bucket, attachment_path, attachment_name")
+    .is("sent_at", null).is("error", null).order("created_at").limit(50);
+  let sent = 0;
+  for (const m of rows ?? []) {
+    const attachments = [];
+    if (m.attachment_bucket && m.attachment_path) {
+      const { data: file, error } = await db.storage.from(m.attachment_bucket).download(m.attachment_path);
+      if (error || !file) {
+        await db.from("outbound_emails").update({ error: `attachment: ${error?.message ?? "missing"}` }).eq("id", m.id);
+        continue;
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      attachments.push({ filename: m.attachment_name ?? "attachment.pdf", content: btoa(bin) });
+    }
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ from, to: m.to_email, cc: m.cc?.length ? m.cc : undefined, subject: m.subject, text: m.body, attachments }),
+    });
+    if (res.ok) {
+      sent++;
+      await db.from("outbound_emails").update({ sent_at: new Date().toISOString() }).eq("id", m.id);
+    } else {
+      await db.from("outbound_emails").update({ error: `resend ${res.status}: ${(await res.text()).slice(0, 300)}` }).eq("id", m.id);
+    }
+  }
+  return sent;
+}

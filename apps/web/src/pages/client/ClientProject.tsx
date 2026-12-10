@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import SignaturePad, { type SignaturePadHandle } from "../../components/SignaturePad";
 import { useAuth } from "../../lib/auth";
-import { errText, fmtDate, PROJECT_COLS, signedUrl, supabase, TRADES, type Project } from "../../lib/supabase";
+import { errText, fmtDate, money, PROJECT_COLS, signedUrl, supabase, TRADES, type Project } from "../../lib/supabase";
 
 type Report = { id: string; kind: "progress" | "completion"; percent_complete: number; summary: string; contractors: string[];
-  assigned_at: string; jcf_signed_at: string | null; jcf_signer_name: string | null; jcf_signature_path: string | null; payment_approved_at: string | null };
+  assigned_at: string; jcf_signed_at: string | null; jcf_signer_name: string | null; jcf_signature_path: string | null; payment_approved_at: string | null;
+  pdf_path: string | null; balance_due: number | null; issued_at: string | null; payment_due_on: string | null; balance_paid_at: string | null };
 
 export default function ClientProject() {
   const { id } = useParams();
@@ -21,7 +22,7 @@ export default function ClientProject() {
   async function load() {
     const [a, b, c] = await Promise.all([
       supabase.from("projects").select(PROJECT_COLS).eq("id", id!).single(),
-      supabase.from("client_reports").select("id,kind,percent_complete,summary,contractors,assigned_at,jcf_signed_at,jcf_signer_name,jcf_signature_path,payment_approved_at")
+      supabase.from("client_reports").select("id,kind,percent_complete,summary,contractors,assigned_at,jcf_signed_at,jcf_signer_name,jcf_signature_path,payment_approved_at,pdf_path,balance_due,issued_at,payment_due_on,balance_paid_at")
         .eq("project_id", id!).order("assigned_at", { ascending: false }),
       supabase.rpc("project_contractors", { pid: id }),
     ]);
@@ -71,6 +72,17 @@ export default function ClientProject() {
           <ul>{reports.slice(1).map((r) => <li key={r.id}>{fmtDate(r.assigned_at)} · {r.kind} · {r.percent_complete}%</li>)}</ul></>)}
       </div>
       <div>
+        {completion?.issued_at && (
+          <div className="panel">
+            <h2>Completion report and balance</h2>
+            {completion.pdf_path && <p><button onClick={async () => {
+              const u = await signedUrl("project-docs", completion.pdf_path!);
+              if (u) window.open(u, "_blank", "noopener"); else setMsg({ t: "Could not open the report", err: true });
+            }}>Download completion report (PDF)</button></p>}
+            {completion.balance_paid_at
+              ? <p><span className="stamp ok">Balance paid {fmtDate(completion.balance_paid_at)}</span></p>
+              : <p>Balance due <b>{money(completion.balance_due ?? 0, p.currency)}</b> by <b>{fmtDate(completion.payment_due_on)}</b>.</p>}
+          </div>)}
         <div className="panel">
           <h2>Job Completion Form</h2>
           {!completion && <p className="mute">Available when Gohit 360 shares the completion report.</p>}

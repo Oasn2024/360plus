@@ -83,7 +83,7 @@ For push notifications and store builds: `npm i -g eas-cli`, `eas init` (fills `
 With Postgres 16 installed:
 ```
 cd supabase/tests
-createdb t360 && psql -v ON_ERROR_STOP=1 -d t360 -f stub.sql -f ../migrations/20261208000000_init.sql -f ../migrations/20261209000000_harden_functions.sql -f ../migrations/20261210000000_approval_and_balance_payment.sql -c "create role service_role nologin" -f ../migrations/20261210020000_api_role_grants.sql -f test.sql
+createdb t360 && psql -v ON_ERROR_STOP=1 -d t360 -f stub.sql -f ../migrations/20261208000000_init.sql -f ../migrations/20261209000000_harden_functions.sql -f ../migrations/20261210000000_approval_and_balance_payment.sql -f ../migrations/20261210020000_api_role_grants.sql -f ../migrations/20261210030000_admin_invites.sql -f test.sql
 ```
 It ends with `ALL TESTS PASSED`.
 

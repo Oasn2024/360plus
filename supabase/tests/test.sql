@@ -171,4 +171,8 @@ select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
 select 'client sees after 30 days: ' || count(*) from public.projects;
 reset role;
 select 'final status: ' || status from public.projects;
+-- pre-approved admin becomes Admin on first sign-in
+insert into public.admin_invites (email) values ('new.admin@gohit360.example');
+insert into auth.users (id, email, email_confirmed_at) values ('00000000-0000-0000-0000-000000000009', 'New.Admin@gohit360.example', now());
+select 'invited admin: ' || role || ' payments=' || (perms->>'payments') from public.profiles where id = '00000000-0000-0000-0000-000000000009';
 select 'ALL TESTS PASSED';

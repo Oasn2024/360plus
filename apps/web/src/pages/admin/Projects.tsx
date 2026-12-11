@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { can, useAuth } from "../../lib/auth";
-import { errText, fmtDate, money, PROJECT_COLS, safeName, supabase, type Project } from "../../lib/supabase";
+import DeletionRequests from "../../components/DeletionRequests";
+import { errText, fmtDate, money, PROJECT_COLS, safeName, supabase, type Client, type Project } from "../../lib/supabase";
 
 export default function Projects() {
   const { profile } = useAuth();
@@ -10,11 +11,28 @@ export default function Projects() {
   const [showNew, setShowNew] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [clients, setClients] = useState<Client[]>([]);
+  const [clientFilter, setClientFilter] = useState("");
+  // Filled from an existing client when the representative email matches one.
+  const [clientName, setClientName] = useState("");
+  const [repName, setRepName] = useState("");
+  const [repEmail, setRepEmail] = useState("");
 
-  useEffect(() => {
+  function load() {
     supabase.from("projects").select(PROJECT_COLS).order("created_at", { ascending: false })
       .then(({ data, error }) => { if (error) setMsg(errText(error)); else setRows((data ?? []) as Project[]); });
-  }, []);
+    supabase.from("clients").select("id,name,rep_name,rep_email").order("name")
+      .then(({ data }) => setClients((data ?? []) as Client[]));
+  }
+  useEffect(load, []);
+
+  const existing = clients.find((c) => c.rep_email === repEmail.trim().toLowerCase());
+  const countFor = (cid: string) => rows.filter((r) => r.client_id === cid).length;
+  function pickEmail(v: string) {
+    setRepEmail(v);
+    const c = clients.find((x) => x.rep_email === v.trim().toLowerCase());
+    if (c) { setClientName(c.name); setRepName(c.rep_name ?? ""); }
+  }
 
   async function create(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -32,7 +50,7 @@ export default function Projects() {
       id,
       name: String(f.get("name")).trim(),
       address: String(f.get("address")).trim(),
-      client_name: String(f.get("client")).trim(),
+      client_name: String(f.get("client")).trim(),  // the database attaches the project to the client that owns this email
       client_rep_name: String(f.get("rep_name")).trim(),
       client_rep_email: String(f.get("rep_email")).trim().toLowerCase(),
       approval_doc_path: path,
@@ -51,6 +69,7 @@ export default function Projects() {
   }
 
   const active = rows.filter((r) => r.status === "active");
+  const shown = clientFilter ? rows.filter((r) => r.client_id === clientFilter) : rows;
   return (
     <div>
       <div className="titlebar">
@@ -58,14 +77,19 @@ export default function Projects() {
         {can(profile, "projects") && <button onClick={() => setShowNew(!showNew)}>{showNew ? "Cancel" : "New project"}</button>}
       </div>
       {msg && <p className="error">{msg}</p>}
+      {profile?.is_super_admin && <DeletionRequests onChange={load} />}
       {showNew && (
         <form onSubmit={create} className="panel grid-form">
           <p className="span mute small">Create a project only after the client has approved it. Attach the approval document the client signed. A site QR code and client access code are generated automatically.</p>
           <label className="span">Project name<input name="name" required /></label>
           <label className="span">Site address<input name="address" required /></label>
-          <label>Client name<input name="client" required /></label>
-          <label>Client representative<input name="rep_name" required placeholder="Full name" /></label>
-          <label>Client representative email<input name="rep_email" type="email" required /></label>
+          <label className="span">Client representative email
+            <input name="rep_email" type="email" required list="client-emails" value={repEmail} onChange={(e) => pickEmail(e.target.value)} autoComplete="off" />
+            <datalist id="client-emails">{clients.map((c) => <option key={c.id} value={c.rep_email}>{c.name}</option>)}</datalist>
+          </label>
+          {existing && <p className="span small ok-t">Existing client: {existing.name} already has {countFor(existing.id)} project{countFor(existing.id) === 1 ? "" : "s"}. This project will be added under them, and their representative will see it in their client portal.</p>}
+          <label>Client name<input name="client" required value={clientName} onChange={(e) => setClientName(e.target.value)} /></label>
+          <label>Client representative<input name="rep_name" required placeholder="Full name" value={repName} onChange={(e) => setRepName(e.target.value)} /></label>
           <label>Client time zone<select name="tz" defaultValue="Africa/Lagos">
             {["Africa/Lagos", "Africa/Accra", "Europe/London", "America/New_York", "America/Chicago", "America/Los_Angeles"].map((z) => <option key={z}>{z}</option>)}
           </select></label>
@@ -80,20 +104,27 @@ export default function Projects() {
           <div className="span"><button disabled={busy}>{busy ? "Creating…" : "Create project"}</button></div>
         </form>
       )}
+      {clients.length > 1 && (
+        <label className="inline-form">Client
+          <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)}>
+            <option value="">All clients</option>
+            {clients.map((c) => <option key={c.id} value={c.id}>{c.name} · {c.rep_email} ({countFor(c.id)})</option>)}
+          </select>
+        </label>)}
       <div className="scroll">
         <table>
           <thead><tr><th>Project</th><th>Client</th><th>Total cost</th><th>Status</th><th>Created</th></tr></thead>
           <tbody>
-            {rows.map((p) => (
+            {shown.map((p) => (
               <tr key={p.id}>
                 <td><Link to={`/admin/projects/${p.id}`}><b>{p.name}</b></Link><div className="small mute">{p.address}</div></td>
-                <td>{p.client_name}</td>
+                <td>{p.client_name}<div className="small mute">{p.client_rep_email}</div></td>
                 <td className="nowrap">{money(p.value, p.currency)}</td>
                 <td><span className={`stamp ${p.status === "active" ? "ok" : "muted"}`}>{p.status}</span></td>
                 <td className="nowrap">{fmtDate(p.created_at)}</td>
               </tr>
             ))}
-            {!rows.length && <tr><td colSpan={5} className="mute">No projects yet.</td></tr>}
+            {!shown.length && <tr><td colSpan={5} className="mute">No projects yet.</td></tr>}
           </tbody>
         </table>
       </div>

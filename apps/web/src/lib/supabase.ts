@@ -28,10 +28,20 @@ export type Project = {
   work_order_ref: string | null; work_order_approved_on: string; status: "active" | "closed" | "archived";
   qr_active: boolean; created_at: string; closed_at: string | null;
   client_rep_name: string | null; client_rep_email: string | null; approval_doc_path: string | null;
+  client_id: string | null;
 };
+export type Client = { id: string; name: string; rep_name: string | null; rep_email: string };
+export type Deletion = {
+  id: string; project_id: string | null; project_name: string; client_name: string | null; reason: string;
+  had_active_vendors: boolean; status: "pending" | "approved" | "rejected"; requested_by: string | null;
+  requested_at: string; reviewed_at: string | null; review_note: string | null;
+  requester: { full_name: string | null; email: string | null } | null;
+};
+export const DELETION_COLS =
+  "id,project_id,project_name,client_name,reason,had_active_vendors,status,requested_by,requested_at,reviewed_at,review_note,requester:profiles!project_deletions_requested_by_fkey(full_name,email)";
 // projects.qr_token is not readable by apps; always select these columns explicitly.
 export const PROJECT_COLS =
-  "id,name,address,client_name,client_code,value,currency,timezone,site_lat,site_lng,work_order_ref,work_order_approved_on,status,qr_active,created_at,closed_at,client_rep_name,client_rep_email,approval_doc_path";
+  "id,name,address,client_name,client_code,value,currency,timezone,site_lat,site_lng,work_order_ref,work_order_approved_on,status,qr_active,created_at,closed_at,client_rep_name,client_rep_email,approval_doc_path,client_id";
 
 export type Stage = "boq_due" | "boq_review" | "contract_to_sign" | "awaiting_mobilization" | "mobilized";
 export const TRADES: Record<string, string> = {

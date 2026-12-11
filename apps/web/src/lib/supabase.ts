@@ -56,8 +56,9 @@ export async function signedUrl(bucket: string, path: string) {
   return data?.signedUrl;
 }
 
+// Site QR signs open the website, so contractors can scan them with any phone camera (no app needed).
 export function qrPayload(token: string) {
-  return `threesixtyplus://scan?t=${token}`;
+  return `${window.location.origin}/scan?t=${token}`;
 }
 
 export const safeName = (name: string) => name.replace(/[^\w.\-]+/g, "_");

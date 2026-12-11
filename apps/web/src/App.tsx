@@ -7,6 +7,7 @@ import ProjectDetail from "./pages/admin/ProjectDetail";
 import Team from "./pages/admin/Team";
 import ClientHome from "./pages/client/ClientHome";
 import ClientProject from "./pages/client/ClientProject";
+import { VendorDocuments, VendorHome, VendorProject, VendorProvider, VendorScan } from "./pages/vendor/Vendor";
 
 export default function App() {
   const { session, profile, loading } = useAuth();
@@ -22,6 +23,7 @@ export default function App() {
           {profile.role === "admin" && <Link to="/admin">Projects</Link>}
           {profile.is_super_admin && <Link to="/admin/team">Team</Link>}
           {profile.role === "client" && <Link to="/client">My projects</Link>}
+          {profile.role === "vendor" && <><Link to="/vendor">My projects</Link><Link to="/vendor/documents">Documents</Link></>}
         </nav>
         <span className="who">{profile.email}{profile.role === "admin" && (profile.is_super_admin ? " · Super Admin" : " · Admin")}</span>
         <button className="ghost small" onClick={() => supabase.auth.signOut()}>Sign out</button>
@@ -44,10 +46,13 @@ export default function App() {
             </>
           )}
           {profile.role === "vendor" && (
-            <Route path="*" element={
-              <div className="narrow"><h1>Use the 360+ mobile app</h1>
-                <p>Vendor accounts complete their profile, sign contracts, check in on site and send weekly reports in the 360+ app for Android and iPhone. Sign in there with {profile.email}.</p></div>
-            } />
+            <>
+              <Route path="/vendor" element={<VendorProvider><VendorHome /></VendorProvider>} />
+              <Route path="/vendor/documents" element={<VendorProvider><VendorDocuments /></VendorProvider>} />
+              <Route path="/vendor/projects/:id" element={<VendorProvider><VendorProject /></VendorProvider>} />
+              <Route path="/scan" element={<VendorProvider><VendorScan /></VendorProvider>} />
+              <Route path="*" element={<Navigate to="/vendor" replace />} />
+            </>
           )}
         </Routes>
       </main>

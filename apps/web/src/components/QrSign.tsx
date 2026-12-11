@@ -33,7 +33,7 @@ export default function QrSign({ project, canManage }: { project: Project; canMa
     page.drawText(project.name, { x: (W - bold.widthOfTextAtSize(project.name, ns)) / 2, y: 240, size: ns, font: bold });
     const as = fit(project.address, 16);
     page.drawText(project.address, { x: (W - font.widthOfTextAtSize(project.address, as)) / 2, y: 210, size: as, font });
-    const foot = "Gohit 360 vendors: open the 360+ app and scan this code to check in and to check out.";
+    const foot = "Contractors: scan this code with your phone camera to check in on arrival and check out when leaving.";
     page.drawText(foot, { x: (W - font.widthOfTextAtSize(foot, 11)) / 2, y: 120, size: 11, font, color: rgb(0.35, 0.33, 0.3) });
     const bytes = await pdf.save();
     const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));

@@ -94,8 +94,12 @@ export default function ProjectDetail() {
     });
     if (error) return setMsg({ t: errText(error), err: true });
     const sent = await supabase.functions.invoke("send-invite", { body: { assignment_id: data } });
-    setMsg({ t: sent.error ? "Vendor added. Invite email could not be sent; share the app link with them." : `Invite sent to ${f.get("email")}.` });
+    setMsg({ t: sent.error ? `Vendor added, but the invite email could not be sent. Ask them to sign in at ${window.location.origin} with ${f.get("email")}.` : `Invite sent to ${f.get("email")}.` });
     form.reset(); load();
+  }
+  async function resendInvite(assignmentId: string, email: string) {
+    const sent = await supabase.functions.invoke("send-invite", { body: { assignment_id: assignmentId } });
+    setMsg(sent.error ? { t: "Could not send the invite email. Try again in a minute.", err: true } : { t: `Invite sent again to ${email}.` });
   }
 
   async function uploadContract(a: Assignment, file: File) {
@@ -185,6 +189,8 @@ export default function ProjectDetail() {
                             <span className="small mute"> · {d.kind.replace("_", " ")}{d.expires_on ? ` · expires ${fmtDate(d.expires_on)}` : ""}{d.kind === "utility_bill" ? (d.matches_ids ? " · matches IDs" : " · does not match IDs") : ""} · {d.status}</span></li>))}
                           {!v.vendor_documents.length && <li className="mute">Nothing uploaded yet.</li>}
                         </ul>
+                        {v.status === "invited" && canV && (
+                          <p className="small">Not signed up yet. <button className="link" onClick={() => resendInvite(a.id, v.email)}>Resend invite email</button></p>)}
                         {v.status === "submitted" && canV && (
                           <form className="row-btns" onSubmit={(e) => { e.preventDefault(); const note = String(new FormData(e.currentTarget).get("note") || "");
                             run(`${v.company} returned for changes.`, () => supabase.rpc("review_vendor", { p_vendor: v.id, approve: false, note })); }}>

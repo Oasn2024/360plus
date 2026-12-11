@@ -1,6 +1,6 @@
 // Emails a vendor their invitation after an Admin calls invite_vendor().
 // Body: { assignment_id }. The caller must be an Admin with the "vendors" permission.
-// Secrets: RESEND_API_KEY, EMAIL_FROM, APP_ANDROID_URL, APP_IOS_URL.
+// Secrets: RESEND_API_KEY, EMAIL_FROM, APP_URL (defaults to https://360plus.pages.dev).
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
 const cors = {
@@ -27,18 +27,21 @@ Deno.serve(async (req) => {
 
   // deno-lint-ignore no-explicit-any
   const p = (a as any).projects, v = (a as any).vendors;
+  const site = Deno.env.get("APP_URL") ?? "https://360plus.pages.dev";
   const text = [
     `Hello ${v.company},`,
     ``,
-    `Gohit 360 has added you as an approved vendor on ${p.name} (${p.address}).`,
+    `Gohit 360 has invited you as a contractor on ${p.name} (${p.address}).`,
     ``,
-    `1. Install the 360+ app: Android ${Deno.env.get("APP_ANDROID_URL") ?? "(link coming soon)"} · iPhone ${Deno.env.get("APP_IOS_URL") ?? "(link coming soon)"}`,
-    `2. Sign in with this email address: ${v.email}`,
-    `3. Complete your profile: mobile number, certification, two government IDs${""}.`,
+    `To get started, on your phone or computer:`,
+    `1. Open ${site}`,
+    `2. Enter this email address: ${v.email}`,
+    `3. Type the 6-digit code we email you`,
+    `4. Add your mobile number, trade certification and two government IDs, then submit for approval`,
     ``,
-    `Once approved you will receive your contract documents in the app.`,
+    `No app download is needed. Once approved, you'll submit your BOQ, sign your contract and check in on site from the same website.`,
     ``,
-    `— Gohit 360`,
+    `- Gohit 360`,
   ].join("\n");
 
   const key = Deno.env.get("RESEND_API_KEY");

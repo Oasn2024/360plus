@@ -54,11 +54,10 @@ select 'vendor role: ' || role from public.profiles where id = '00000000-0000-00
 select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
 select pg_temp.expect_error('select qr_token from public.projects', 'permission denied');
 select 'vendor sees projects: ' || count(*) from public.projects;
-select pg_temp.expect_error('select public.submit_vendor_profile()', 'Verify your mobile number');
-reset role;
-update auth.users set phone = '+2348035550142', phone_confirmed_at = now() where id = '00000000-0000-0000-0000-000000000003';
-
-select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select pg_temp.expect_error('select public.submit_vendor_profile()', 'Add your mobile number');
+select pg_temp.expect_error($$select public.set_my_phone('0803 555')$$, 'country code');
+select public.set_my_phone('+234 (803) 555-0142');
+select 'vendor phone: ' || phone from public.profiles where id = '00000000-0000-0000-0000-000000000003';
 insert into public.vendor_documents (vendor_id, kind, name, file_path, expires_on)
 values (public.my_vendor_id(), 'certification', 'Electrical licence', 'x/cert.pdf', current_date + 200),
        (public.my_vendor_id(), 'government_id', 'NIN', 'x/nin.jpg', current_date + 900);

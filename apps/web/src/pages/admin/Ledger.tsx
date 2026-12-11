@@ -5,29 +5,14 @@ import {
   budget, errText, fmtDate, fmtTime, money, PAYMENT_COLS, PAYMENT_STATUS, personName, PROJECT_COLS, supabase,
   type Payment, type Project,
 } from "../../lib/supabase";
+import { downloadCsv as saveCsv, parseDay as parse, periodRange as range, ymd, type Period } from "../../lib/period";
 
-type Period = "week" | "month" | "year";
 type Visit = { id: string; project_id: string; check_in_at: string; check_out_at: string | null; delivery_log: string | null;
   photo_paths: string[]; auto_closed: boolean; vendors: { company: string } };
 type Weekly = { id: string; project_id: string; week_ending: string; percent_complete: number; work_done: string; issues: string | null;
   vendors: { company: string } };
 
-const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-const parse = (s: string) => new Date(s + "T00:00:00");
-
-// Calendar week (Monday to Sunday), calendar month or calendar year containing the chosen day.
-function range(period: Period, day: string): [string, string] {
-  const d = parse(day);
-  if (period === "week") {
-    const start = new Date(d); start.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-    const end = new Date(start); end.setDate(start.getDate() + 6);
-    return [ymd(start), ymd(end)];
-  }
-  if (period === "month") return [ymd(new Date(d.getFullYear(), d.getMonth(), 1)), ymd(new Date(d.getFullYear(), d.getMonth() + 1, 0))];
-  return [`${d.getFullYear()}-01-01`, `${d.getFullYear()}-12-31`];
-}
 const hours = (v: Visit) => v.check_out_at ? (new Date(v.check_out_at).getTime() - new Date(v.check_in_at).getTime()) / 36e5 : null;
-const csvCell = (v: unknown) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 
 // Super Admin: approve or deny payments across all projects, and print the expenditure ledger with
 // contractor site activity for a week, month or year.
@@ -87,20 +72,17 @@ export default function Ledger() {
     : pays.some((x) => x.project_id === p.id && inPeriod(x)) || visits.some((v) => v.project_id === p.id) || weekly.some((w) => w.project_id === p.id));
 
   function downloadCsv() {
-    const head = ["Project", "Client", "Currency", "Date paid", "Paid to", "Type", "Stage", "What for", "Reference", "Amount",
-      "Status", "Balance after", "Recorded by", "Review note"];
-    const lines = [head.join(",")];
+    const rows: unknown[][] = [["Project", "Client", "Currency", "Date paid", "Paid to", "Type", "Stage", "What for", "Reference", "Amount",
+      "Status", "Balance after", "Recorded by", "Review note"]];
     for (const p of shown) {
       const b = budget(p.value, pays.filter((x) => x.project_id === p.id));
       for (const x of pays.filter((x) => x.project_id === p.id && inPeriod(x))) {
-        lines.push([p.name, p.client_name, p.currency, x.paid_on, x.payee, x.category === "contractor" ? "Contractor / vendor" : "Miscellaneous",
+        rows.push([p.name, p.client_name, p.currency, x.paid_on, x.payee, x.category === "contractor" ? "Contractor / vendor" : "Miscellaneous",
           x.stage, x.description, x.reference, Number(x.amount).toFixed(2), PAYMENT_STATUS[x.status][0],
-          b.running.has(x.id) ? b.running.get(x.id)!.toFixed(2) : "", personName(x.recorder), x.review_note].map(csvCell).join(","));
+          b.running.has(x.id) ? b.running.get(x.id)!.toFixed(2) : "", personName(x.recorder), x.review_note]);
       }
     }
-    const url = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
-    const a = document.createElement("a"); a.href = url; a.download = `360-ledger-${from}-to-${to}.csv`; a.click();
-    URL.revokeObjectURL(url);
+    saveCsv(`360-ledger-${from}-to-${to}.csv`, rows);
   }
 
   if (!profile?.is_super_admin) return <p className="mute">The ledger is for the Super Admin.</p>;

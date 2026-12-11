@@ -151,6 +151,22 @@ select 'spent ' || sum(amount) filter (where status = 'approved') || ', remainin
 select 'recorder told: ' || string_agg(kind, ',' order by kind) from public.notifications
   where user_id = '00000000-0000-0000-0000-000000000002' and kind like 'payment_%';
 
+-- admin activity log: Super Admin only, records Admin actions with a readable summary
+select 'activity: ' || string_agg(coalesce(actor_name, '?') || ' | ' || coalesce(project_name, '-') || ' | ' || summary, E'\n' order by id)
+  from public.admin_activity;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select 'admin sees activity rows: ' || count(*) from public.admin_activity;
+select pg_temp.expect_error($q$delete from public.admin_activity$q$, 'permission denied');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select 'vendor actions logged: ' || count(*) from public.admin_activity;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select 'super admin sees activity rows: ' || (count(*) > 10) from public.admin_activity;
+select public.regenerate_qr('10000000-0000-0000-0000-000000000001') is not null;
+select 'qr regen logged: ' || exists (select 1 from public.admin_activity where summary = 'Regenerated site QR code');
+reset role;
+
 -- client redeems code, admin compiles completion report, client signs JCF -> project closes
 select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
 select 'client before redeem sees: ' || count(*) from public.projects;
@@ -264,4 +280,6 @@ select 'requester told: ' || count(*) from public.notifications
 select 'deletion log: ' || string_agg(project_name || '=' || status, ', ' order by requested_at) from public.project_deletions;
 select 'client kept: ' || count(*) from public.clients;
 
+select 'activity after deletions: ' || string_agg(coalesce(project_name, '-') || ' | ' || summary, E'\n' order by id)
+  from public.admin_activity where id > (select max(id) - 8 from public.admin_activity);
 select 'ALL TESTS PASSED';

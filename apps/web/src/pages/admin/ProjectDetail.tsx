@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import ProjectActivity from "../../components/ActivityLog";
+import EditProject from "../../components/EditProject";
 import ProjectPayments from "../../components/ProjectPayments";
 import QrSign from "../../components/QrSign";
 import { can, useAuth } from "../../lib/auth";
@@ -52,6 +53,7 @@ export default function ProjectDetail() {
   const [weekly, setWeekly] = useState<Weekly[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
   const [open, setOpen] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
   const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
   const canV = can(profile, "vendors"), canR = can(profile, "reports"), canPay = can(profile, "payments");
 
@@ -142,7 +144,8 @@ export default function ProjectDetail() {
       {msg && <div className={`flash ${msg.err ? "err" : ""}`} role="status">{msg.t}</div>}
       <div className="head">
         <div>
-          <h1>{p.name}</h1>
+          <div className="titlebar"><h1>{p.name}</h1>
+            {can(profile, "projects") && !editing && <button className="ghost small" onClick={() => setEditing(true)}>Edit project</button>}</div>
           <p className="mute">{p.address} · Client: {p.client_name} · Work order {p.work_order_ref ?? ""} approved {fmtDate(p.work_order_approved_on)}</p>
           <p className="small">Client representative: {p.client_rep_name ?? "—"}{p.client_rep_email ? ` · ${p.client_rep_email}` : ""}
             {p.approval_doc_path
@@ -160,6 +163,9 @@ export default function ProjectDetail() {
         </div>
         <QrSign project={p} canManage={can(profile, "projects")} />
       </div>
+
+      {editing && <EditProject p={p} onCancel={() => setEditing(false)}
+        onSaved={(np, m) => { setP(np); setEditing(false); setMsg({ t: m }); load(); }} />}
 
       <h2>Vendors and contractors</h2>
       <div className="scroll"><table>

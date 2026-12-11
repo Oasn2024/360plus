@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import ProjectActivity from "../../components/ActivityLog";
 import ProjectPayments from "../../components/ProjectPayments";
 import QrSign from "../../components/QrSign";
 import { can, useAuth } from "../../lib/auth";
@@ -277,6 +278,8 @@ export default function ProjectDetail() {
           <label>Summary for the client (optional, otherwise built from vendor reports)<textarea name="summary" /></label>
           <div><button>Compile and share with client</button></div>
         </form>)}
+
+      {profile?.is_super_admin && <ProjectActivity projectId={p.id} />}
 
       {can(profile, "projects") && profile && (
         <DeleteProject p={p} profile={profile} activeVendors={as.filter((a) => a.vendors.status !== "rejected").length} />)}

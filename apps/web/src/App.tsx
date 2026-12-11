@@ -6,6 +6,7 @@ import Projects from "./pages/admin/Projects";
 import ProjectDetail from "./pages/admin/ProjectDetail";
 import Team from "./pages/admin/Team";
 import Ledger from "./pages/admin/Ledger";
+import ActivityPage from "./pages/admin/Activity";
 import ClientHome from "./pages/client/ClientHome";
 import ClientProject from "./pages/client/ClientProject";
 import { VendorDocuments, VendorHome, VendorProject, VendorProvider, VendorScan } from "./pages/vendor/Vendor";
@@ -23,6 +24,7 @@ export default function App() {
         <nav>
           {profile.role === "admin" && <Link to="/admin">Projects</Link>}
           {profile.is_super_admin && <Link to="/admin/ledger">Payments &amp; ledger</Link>}
+          {profile.is_super_admin && <Link to="/admin/activity">Activity log</Link>}
           {profile.is_super_admin && <Link to="/admin/team">Team</Link>}
           {profile.role === "client" && <Link to="/client">My projects</Link>}
           {profile.role === "vendor" && <><Link to="/vendor">My projects</Link><Link to="/vendor/documents">Documents</Link></>}
@@ -38,6 +40,7 @@ export default function App() {
               <Route path="/admin/projects/:id" element={<ProjectDetail />} />
               <Route path="/admin/team" element={<Team />} />
               <Route path="/admin/ledger" element={<Ledger />} />
+              <Route path="/admin/activity" element={<ActivityPage />} />
               <Route path="*" element={<Navigate to="/admin" replace />} />
             </>
           )}

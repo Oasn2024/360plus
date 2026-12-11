@@ -19,7 +19,7 @@ const show = (v: unknown) => v == null || v === "" ? "—" : typeof v === "boole
 
 // The changed fields of an edit, for the entries whose summary does not already say it all.
 export function changeText(a: Activity) {
-  if (a.action !== "update" || !a.summary.startsWith("Edited")) return "";
+  if (a.action !== "update" || (a.entity !== "projects" && !a.summary.startsWith("Edited"))) return "";
   return Object.entries(a.changes)
     .filter(([k]) => !k.endsWith("_by") && !k.endsWith("_path") || k === "approval_doc_path")
     .map(([k, [o, n]]) => `${FIELD[k] ?? k.replace(/_/g, " ")}: ${show(o)} → ${show(n)}`).join("; ");

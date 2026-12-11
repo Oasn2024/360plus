@@ -10,9 +10,10 @@ function friendly(e: unknown) {
   return m;
 }
 
-// Passwordless sign-in for Admins and Clients: a 6-digit code is emailed (this also verifies the email).
+// Passwordless sign-in for everyone: a one-time code is emailed (this also verifies the email).
+// An invite email links here with ?email=… so the address is filled in.
 export default function Login() {
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(() => new URLSearchParams(window.location.search).get("email") ?? "");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -36,7 +37,14 @@ export default function Login() {
   }
   async function verify(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setMsg(null);
-    const { error } = await supabase.auth.verifyOtp({ email: email.trim(), token: code.trim(), type: "email" });
+    // "email" covers sign-in and first-time sign-up codes. Codes from an older "Confirm signup" or
+    // "Invite user" email carry their own type, so try those before reporting a bad code.
+    const token = code.replace(/\s/g, "");
+    let { error } = await supabase.auth.verifyOtp({ email: email.trim(), token, type: "email" });
+    for (const type of ["signup", "invite"] as const) {
+      if (!error) break;
+      ({ error } = await supabase.auth.verifyOtp({ email: email.trim(), token, type }));
+    }
     setBusy(false);
     if (error) setMsg(friendly(error));
   }
@@ -53,8 +61,8 @@ export default function Login() {
         </form>
       ) : (
         <form onSubmit={verify} className="panel stack-form">
-          <p>We sent a sign-in email to <b>{email}</b>. Open it on this device and click the link (each link works once). If the email shows a 6-digit code, you can type it here instead.</p>
-          <label>Code<input inputMode="numeric" required value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" /></label>
+          <p>We sent a sign-in code to <b>{email}</b>. Type the code from that email below. It works once and expires in 1 hour. Not in your inbox? Check your Spam or Junk folder for an email from 360+.</p>
+          <label>Code<input inputMode="numeric" required value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" autoFocus /></label>
           <button disabled={busy}>{busy ? "Checking…" : "Sign in"}</button>
           <button type="button" className="ghost" onClick={() => { setSent(false); setCode(""); }}>Use a different email</button>
         </form>

@@ -5,6 +5,7 @@ import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 const EMAIL_KINDS = new Set([
   "vendor_approved", "vendor_rejected", "report_assigned", "doc_expiring",
   "jcf_signed", "weekly_report_overdue", "vendor_submitted",
+  "project_deletion_request", "project_deletion_approved", "project_deletion_rejected",
 ]);
 
 Deno.serve(async (req) => {

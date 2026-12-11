@@ -1,11 +1,11 @@
 import { Fragment, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import QrSign from "../../components/QrSign";
 import { can, useAuth } from "../../lib/auth";
 import { buildCompletionPdf } from "../../lib/completionPdf";
 import {
-  daysUntil, errText, fmtDate, fmtTime, money, PROJECT_COLS, signedUrl, supabase, TRADES,
-  type Project, type Stage,
+  daysUntil, DELETION_COLS, errText, fmtDate, fmtTime, money, PROJECT_COLS, signedUrl, supabase, TRADES,
+  type Deletion, type Project, type Profile, type Stage,
 } from "../../lib/supabase";
 
 type Doc = { id: string; kind: string; name: string; file_path: string; expires_on: string | null; status: string; matches_ids: boolean | null };
@@ -273,7 +273,86 @@ export default function ProjectDetail() {
           <label>Summary for the client (optional, otherwise built from vendor reports)<textarea name="summary" /></label>
           <div><button>Compile and share with client</button></div>
         </form>)}
+
+      {can(profile, "projects") && profile && (
+        <DeleteProject p={p} profile={profile} activeVendors={as.filter((a) => a.vendors.status !== "rejected").length} />)}
     </div>
+  );
+}
+
+// Admins delete a project with no active contractors or vendors. Otherwise they ask the Super Admin,
+// who can delete any project. The database enforces the same rules.
+function DeleteProject({ p, profile, activeVendors }: { p: Project; profile: Profile; activeVendors: number }) {
+  const nav = useNavigate();
+  const [req, setReq] = useState<Deletion | null>(null);
+  const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [open, setOpen] = useState(false);
+  const direct = activeVendors === 0 || profile.is_super_admin;
+
+  async function load() {
+    const { data } = await supabase.from("project_deletions").select(DELETION_COLS)
+      .eq("project_id", p.id).eq("status", "pending").maybeSingle();
+    setReq(data as unknown as Deletion | null);
+  }
+  useEffect(() => { load(); }, [p.id]);
+
+  async function call(fn: () => PromiseLike<{ error: unknown }>, ok: string, after?: () => void) {
+    setBusy(true); setMsg(null);
+    const { error } = await fn();
+    setBusy(false);
+    if (error) return setMsg({ t: errText(error), err: true });
+    setMsg({ t: ok }); if (after) after(); else load();
+  }
+
+  function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget), reason = String(f.get("reason") || "").trim();
+    if (direct) {
+      if (String(f.get("confirm") || "").trim() !== p.name.trim()) return setMsg({ t: "Type the project name exactly to confirm.", err: true });
+      call(() => supabase.rpc("delete_project", { pid: p.id, p_reason: reason || null }), `${p.name} deleted.`, () => nav("/admin"));
+    } else {
+      call(() => supabase.rpc("request_project_deletion", { pid: p.id, p_reason: reason }),
+        "Request sent. The Super Admin has been notified.");
+    }
+  }
+
+  return (
+    <>
+      <h2>Delete project</h2>
+      <div className="panel stack-form">
+        {msg && <div className={`flash ${msg.err ? "err" : ""}`} role="status">{msg.t}</div>}
+        {req ? (<>
+          <p>A request to delete this project is waiting for the Super Admin. Asked by {req.requester?.full_name || req.requester?.email || "an Admin"} on {fmtTime(req.requested_at)}. Reason: {req.reason}</p>
+          <div className="row-btns">
+            {profile.is_super_admin && <button className="danger" disabled={busy} onClick={() => {
+              if (window.confirm(`Delete ${p.name} permanently? This cannot be undone.`))
+                call(() => supabase.rpc("review_project_deletion", { request: req.id, approve: true }), `${p.name} deleted.`, () => nav("/admin"));
+            }}>Approve and delete</button>}
+            {profile.is_super_admin && <button className="ghost" disabled={busy}
+              onClick={() => call(() => supabase.rpc("review_project_deletion", { request: req.id, approve: false }), "Request declined.")}>Decline</button>}
+            {!profile.is_super_admin && req.requested_by === profile.id && <button className="ghost" disabled={busy}
+              onClick={() => call(() => supabase.rpc("cancel_project_deletion", { request: req.id }), "Request withdrawn.")}>Withdraw request</button>}
+          </div>
+        </>) : !open ? (<>
+          <p className="small mute">{activeVendors === 0
+            ? "This project has no active contractors or vendors, so it can be deleted now."
+            : profile.is_super_admin
+              ? `This project has ${activeVendors} active contractor${activeVendors === 1 ? "" : "s"} or vendor${activeVendors === 1 ? "" : "s"}. As Super Admin you can still delete it.`
+              : `This project has ${activeVendors} active contractor${activeVendors === 1 ? "" : "s"} or vendor${activeVendors === 1 ? "" : "s"}, so deleting it needs the Super Admin's approval.`}</p>
+          <div><button className="ghost danger" onClick={() => setOpen(true)}>{direct ? "Delete this project" : "Ask the Super Admin to delete it"}</button></div>
+        </>) : (
+          <form onSubmit={submit} className="stack-form">
+            <p className="small">Deleting removes the project with its contractor assignments, site visits and reports. This cannot be undone.</p>
+            <label>Reason{direct ? " (optional)" : ""}<textarea name="reason" required={!direct} /></label>
+            {direct && <label>Type the project name to confirm: <b>{p.name}</b><input name="confirm" autoComplete="off" required /></label>}
+            <div className="row-btns">
+              <button className="danger" disabled={busy}>{direct ? "Delete permanently" : "Send request"}</button>
+              <button type="button" className="ghost" onClick={() => setOpen(false)}>Cancel</button>
+            </div>
+          </form>)}
+      </div>
+    </>
   );
 }
 

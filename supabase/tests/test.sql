@@ -174,4 +174,54 @@ select 'final status: ' || status from public.projects;
 insert into public.admin_invites (email) values ('new.admin@gohit360.example');
 insert into auth.users (id, email, email_confirmed_at) values ('00000000-0000-0000-0000-000000000009', 'New.Admin@gohit360.example', now());
 select 'invited admin: ' || role || ' payments=' || (perms->>'payments') from public.profiles where id = '00000000-0000-0000-0000-000000000009';
+
+-- a client representative can have many projects: same email attaches to the same client
+select pg_temp.as_user('00000000-0000-0000-0000-000000000009');
+insert into public.projects (id, name, address, client_name, value, work_order_approved_on, client_rep_email, approval_doc_path)
+values ('10000000-0000-0000-0000-000000000002', 'Ikoyi Annex', '3 Bourdillon Rd', 'Adeyemi Holdings', 50000, current_date,
+  ' REP@Adeyemi.example ', '10000000-0000-0000-0000-000000000002/approval.pdf');
+select 'same client: ' || (count(distinct client_id) = 1 and count(*) = 2) || ', clients=' || (select count(*) from public.clients)
+  from public.projects;
+select 'rep name carried over: ' || client_rep_name || ', email=' || client_rep_email from public.projects where id = '10000000-0000-0000-0000-000000000002';
+select pg_temp.expect_error($q$insert into public.clients (name, rep_email) values ('X', 'x@x.example')$q$, 'permission denied');
+reset role;
+
+-- the representative signs in and sees every active project of their client without a code
+insert into auth.users (id, email, email_confirmed_at) values ('00000000-0000-0000-0000-000000000005', 'Rep@adeyemi.example', now());
+select pg_temp.as_user('00000000-0000-0000-0000-000000000009');
+insert into public.projects (id, name, address, client_name, value, work_order_approved_on, client_rep_email, approval_doc_path)
+values ('10000000-0000-0000-0000-000000000003', 'Ajah Warehouse', '9 Lekki-Epe Expy', 'Adeyemi Holdings', 75000, current_date,
+  'rep@adeyemi.example', '10000000-0000-0000-0000-000000000003/approval.pdf');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000005');
+select 'rep sees: ' || string_agg(name, ', ' order by name) from public.projects;
+select pg_temp.expect_error($q$select public.delete_project('10000000-0000-0000-0000-000000000002')$q$, 'No permission');
+reset role;
+
+-- deleting projects
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select pg_temp.expect_error($q$select public.delete_project('10000000-0000-0000-0000-000000000002')$q$, 'No permission');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000009');
+select pg_temp.expect_error($q$delete from public.projects where id = '10000000-0000-0000-0000-000000000002'$q$, 'permission denied');
+select public.delete_project('10000000-0000-0000-0000-000000000002', 'Created twice');
+select 'deleted without vendors: ' || not exists (select 1 from public.projects where id = '10000000-0000-0000-0000-000000000002');
+select pg_temp.expect_error($q$select public.delete_project('10000000-0000-0000-0000-000000000001')$q$, 'active contractors or vendors');
+select pg_temp.expect_error($q$select public.request_project_deletion('10000000-0000-0000-0000-000000000001', ' ')$q$, 'Give a reason');
+select 'request ' || (public.request_project_deletion('10000000-0000-0000-0000-000000000001', 'Duplicate of Ikoyi job') is not null);
+select pg_temp.expect_error($q$select public.request_project_deletion('10000000-0000-0000-0000-000000000001', 'again')$q$, 'already waiting');
+select pg_temp.expect_error($q$select public.review_project_deletion((select id from public.project_deletions where status = 'pending'), true)$q$, 'Super Admin only');
+reset role;
+select 'super admin notified: ' || count(*) from public.notifications
+  where user_id = '00000000-0000-0000-0000-000000000001' and kind = 'project_deletion_request';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.review_project_deletion((select id from public.project_deletions where status = 'pending'), true, 'ok');
+reset role;
+select 'deleted after approval: ' || (not exists (select 1 from public.projects where id = '10000000-0000-0000-0000-000000000001'))
+  || ', vendor assignments left: ' || (select count(*) from public.project_vendors where project_id = '10000000-0000-0000-0000-000000000001');
+select 'requester told: ' || count(*) from public.notifications
+  where user_id = '00000000-0000-0000-0000-000000000009' and kind = 'project_deletion_approved';
+select 'deletion log: ' || string_agg(project_name || '=' || status, ', ' order by requested_at) from public.project_deletions;
+select 'client kept: ' || count(*) from public.clients;
+
 select 'ALL TESTS PASSED';

@@ -28,7 +28,7 @@ export default function ClientHome() {
           <b>{p.name}</b><span className="small mute">{p.address}</span>
           <span className={`stamp ${p.status === "active" ? "ok" : "muted"}`}>{p.status === "active" ? "In progress" : `Closed ${fmtDate(p.closed_at)}`}</span>
         </Link>))}
-      {!rows.length && <p className="mute">No projects yet. Enter the access code from your Gohit 360 admin.</p>}
+      {!rows.length && <p className="mute">No projects yet. Projects for your company appear here automatically when you sign in with the email your Gohit 360 admin has on file. You can also enter an access code.</p>}
       <form onSubmit={redeem} className="inline-form">
         <label>Project access code<input name="code" required placeholder="GH-XXXXXX" autoComplete="off" /></label>
         <button>Add project</button>

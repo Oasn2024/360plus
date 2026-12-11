@@ -13,6 +13,8 @@ Three apps on one free Supabase backend:
 **Admin (web)**
 - Passwordless sign-in (6-digit email code).
 - Create a project only with a work-order approval date; site QR code and client access code are generated automatically.
+- A client is identified by its representative's email: create more projects with the same email and they are grouped under that client, and the representative sees all of them in the client portal.
+- Admins can delete a project that has no active contractors or vendors. Deleting one that does needs the Super Admin, who approves the request on the Projects page.
 - Download the QR site sign as a print-ready A4 PDF; replace the code if a sign is lost.
 - Invite vendors per project (invite email via Resend), review their documents, approve or return the profile.
 - Upload contract packs, approve or return BOQs, issue mobilization plans.

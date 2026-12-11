@@ -1,6 +1,6 @@
 // Emails a vendor their invitation after an Admin calls invite_vendor().
 // Body: { assignment_id }. The caller must be an Admin with the "vendors" permission.
-// Secrets: RESEND_API_KEY, EMAIL_FROM, APP_URL (defaults to https://360plus.pages.dev).
+// Secrets: RESEND_API_KEY, EMAIL_FROM, EMAIL_REPLY_TO (optional), APP_URL (defaults to https://360plus.pages.dev).
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
 const cors = {
@@ -28,32 +28,56 @@ Deno.serve(async (req) => {
   // deno-lint-ignore no-explicit-any
   const p = (a as any).projects, v = (a as any).vendors;
   const site = Deno.env.get("APP_URL") ?? "https://360plus.pages.dev";
+  const signIn = `${site}/?email=${encodeURIComponent(v.email)}`;
   const text = [
     `Hello ${v.company},`,
     ``,
-    `Gohit 360 has invited you as a contractor on ${p.name} (${p.address}).`,
+    `Gohit 360 has added you as a contractor on ${p.name} (${p.address}).`,
     ``,
     `To get started, on your phone or computer:`,
-    `1. Open ${site}`,
-    `2. Enter this email address: ${v.email}`,
-    `3. Type the 6-digit code we email you`,
+    `1. Open ${signIn}`,
+    `2. Press "Email me a sign-in code"`,
+    `3. Type the code from the 360+ sign-in email (check Spam or Junk if you don't see it)`,
     `4. Add your mobile number, trade certification and two government IDs, then submit for approval`,
     ``,
     `No app download is needed. Once approved, you'll submit your BOQ, sign your contract and check in on site from the same website.`,
     ``,
-    `- Gohit 360`,
+    `Questions? Reply to this email.`,
+    ``,
+    `Gohit 360`,
+    `You received this because a Gohit 360 project admin added ${v.email} to a project.`,
   ].join("\n");
+  const esc = (x: string) => String(x).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
+  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#222;max-width:560px">
+<p>Hello ${esc(v.company)},</p>
+<p>Gohit 360 has added you as a contractor on <b>${esc(p.name)}</b> (${esc(p.address)}).</p>
+<p>To get started, on your phone or computer:</p>
+<ol>
+<li>Open <a href="${esc(signIn)}">${esc(site.replace(/^https?:\/\//, ""))}</a></li>
+<li>Press <b>Email me a sign-in code</b></li>
+<li>Type the code from the 360+ sign-in email (check Spam or Junk if you don't see it)</li>
+<li>Add your mobile number, trade certification and two government IDs, then submit for approval</li>
+</ol>
+<p>No app download is needed. Once approved, you'll submit your BOQ, sign your contract and check in on site from the same website.</p>
+<p>Questions? Reply to this email.</p>
+<p>Gohit 360</p>
+<p style="font-size:12px;color:#777">You received this because a Gohit 360 project admin added ${esc(v.email)} to a project.</p>
+</div>`;
 
   const key = Deno.env.get("RESEND_API_KEY");
   if (!key) return Response.json({ sent: false, reason: "RESEND_API_KEY not set" }, { headers: cors });
+  // A real reply-to address helps inbox placement and gives contractors someone to answer.
+  const replyTo = Deno.env.get("EMAIL_REPLY_TO");
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       from: Deno.env.get("EMAIL_FROM") ?? "360+ <noreply@mail.saltechapps.com>",
       to: v.email,
-      subject: `You're invited to ${p.name} on 360+`,
+      reply_to: replyTo || undefined,
+      subject: `${p.name}: your Gohit 360 contractor access`,
       text,
+      html,
     }),
   });
   return Response.json({ sent: res.ok }, { headers: cors });

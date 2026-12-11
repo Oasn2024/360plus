@@ -62,3 +62,7 @@ canvas.sig{display:block;width:100%;height:140px}
 .big{font-size:52px;font-weight:700;letter-spacing:-.03em;line-height:1}
 .meter{height:12px;background:var(--line);border-radius:6px;overflow:hidden;margin:10px 0}.meter i{display:block;height:100%;background:var(--acc)}
 @media(max-width:860px){.head,.client,.cols,.grid-form{grid-template-columns:minmax(0,1fr)}.sign{max-width:260px}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.top .who{display:none}}
+.vendor h1{margin-bottom:6px}.vendor .panel{margin:12px 0}.vendor .card-link{color:inherit}
+.step.done{opacity:.85}.step h3{margin:0}
+.big-btn{width:100%;padding:14px;font-size:17px;margin-top:8px}
+.vendor input,.vendor select,.vendor textarea{font-size:16px}

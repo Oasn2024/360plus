@@ -30,7 +30,7 @@ export default function Login() {
 
   async function send(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setMsg(null);
-    const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: true, emailRedirectTo: window.location.origin } });
+    const { error } = await supabase.auth.signInWithOtp({ email: email.trim(), options: { shouldCreateUser: true, emailRedirectTo: window.location.href.split("#")[0] } });
     setBusy(false);
     if (error) setMsg(friendly(error)); else setSent(true);
   }
@@ -49,7 +49,7 @@ export default function Login() {
         <form onSubmit={send} className="panel stack-form">
           <label>Email<input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" /></label>
           <button disabled={busy}>{busy ? "Sending…" : "Email me a sign-in code"}</button>
-          <p className="small mute">Clients: after signing in, enter the project access code from your Gohit 360 admin.</p>
+          <p className="small mute">Contractors and clients: use the email address Gohit 360 invited. Clients then enter the project access code from your admin.</p>
         </form>
       ) : (
         <form onSubmit={verify} className="panel stack-form">

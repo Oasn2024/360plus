@@ -111,6 +111,46 @@ select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6
 reset role;
 update public.vendor_documents set expires_on = current_date + 200 where name = 'Electrical licence';
 
+-- payments: admins record, Super Admin approves or denies, only approved ones count as spent
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select pg_temp.expect_error($q$select public.record_payment('10000000-0000-0000-0000-000000000001', 'contractor',
+  '00000000-0000-0000-0000-0000000000ff', null, 'Mobilization', 'Advance', 1000, current_date)$q$, 'assigned to this project');
+select pg_temp.expect_error($q$select public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous',
+  null, ' ', 'Materials', 'Cement', 1000, current_date)$q$, 'Enter who was paid');
+select pg_temp.expect_error($q$select public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous',
+  null, 'Dangote', 'Materials', 'Cement', 0, current_date)$q$, 'above zero');
+select pg_temp.expect_error($q$insert into public.project_payments (project_id, category, payee, stage, description, amount, paid_on, status)
+  values ('10000000-0000-0000-0000-000000000001', 'miscellaneous', 'x', 'x', 'x', 1, current_date, 'approved')$q$, 'permission denied');
+select 'pay1 ' || (public.record_payment('10000000-0000-0000-0000-000000000001', 'contractor', (select id from public.vendors),
+  null, 'Mobilization', '40% advance on BOQ', 72000, current_date, 'TRF-001') is not null);
+select 'pay2 ' || (public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous', null,
+  'Dangote Cement', 'Materials', '200 bags of cement', 8000.50, current_date - 3) is not null);
+select 'pay3 ' || (public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous', null,
+  'Site security', 'Miscellaneous', 'Night guard, wrong amount', 999, current_date) is not null);
+select pg_temp.expect_error($q$select public.review_payment((select id from public.project_payments where stage = 'Mobilization'), true)$q$, 'Super Admin only');
+select public.withdraw_payment((select id from public.project_payments where payee = 'Site security'));
+select 'payee from vendor: ' || payee from public.project_payments where category = 'contractor';
+reset role;
+select 'super admin told of pending payments: ' || count(*) from public.notifications
+  where user_id = '00000000-0000-0000-0000-000000000001' and kind = 'payment_pending';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select 'vendor sees payments: ' || count(*) from public.project_payments;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.review_payment((select id from public.project_payments where stage = 'Mobilization'), true);
+select pg_temp.expect_error($q$select public.review_payment((select id from public.project_payments where stage = 'Materials'), false)$q$, 'reason for denying');
+select public.review_payment((select id from public.project_payments where stage = 'Materials'), false, 'No receipt');
+select pg_temp.expect_error($q$select public.review_payment((select id from public.project_payments where stage = 'Materials'), true)$q$, 'already handled');
+select public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous', null,
+  'Lagos State permits', 'Miscellaneous', 'Building permit', 3500, current_date);
+select 'super admin auto-approved: ' || status from public.project_payments where payee = 'Lagos State permits';
+reset role;
+select 'payments: ' || string_agg(stage || '=' || status, ', ' order by recorded_at) from public.project_payments;
+select 'spent ' || sum(amount) filter (where status = 'approved') || ', remaining ' || (1250000 - sum(amount) filter (where status = 'approved'))
+  from public.project_payments;
+select 'recorder told: ' || string_agg(kind, ',' order by kind) from public.notifications
+  where user_id = '00000000-0000-0000-0000-000000000002' and kind like 'payment_%';
+
 -- client redeems code, admin compiles completion report, client signs JCF -> project closes
 select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
 select 'client before redeem sees: ' || count(*) from public.projects;

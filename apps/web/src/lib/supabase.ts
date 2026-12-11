@@ -72,3 +72,35 @@ export function qrPayload(token: string) {
 }
 
 export const safeName = (name: string) => name.replace(/[^\w.\-]+/g, "_");
+
+export type PaymentStatus = "pending" | "approved" | "denied" | "withdrawn";
+export type Payment = {
+  id: string; project_id: string; category: "contractor" | "miscellaneous"; vendor_id: string | null; payee: string;
+  stage: string; description: string; amount: number; paid_on: string; reference: string | null; receipt_path: string | null;
+  status: PaymentStatus; recorded_by: string | null; recorded_at: string; reviewed_at: string | null; review_note: string | null;
+  recorder: { full_name: string | null; email: string | null } | null;
+};
+export const PAYMENT_COLS =
+  "id,project_id,category,vendor_id,payee,stage,description,amount,paid_on,reference,receipt_path,status,recorded_by,recorded_at,reviewed_at,review_note,recorder:profiles!project_payments_recorded_by_fkey(full_name,email)";
+// Suggested stages of work; Admins can also type their own.
+export const PAYMENT_STAGES = [
+  "Mobilization / advance", "Materials", "Labour", "Interim payment", "Variation", "Final payment", "Retention release", "Miscellaneous",
+];
+export const PAYMENT_STATUS: Record<PaymentStatus, [string, string]> = {
+  pending: ["Waiting for approval", "warn"], approved: ["Approved", "ok"], denied: ["Denied", "bad"], withdrawn: ["Withdrawn", "muted"],
+};
+export const personName = (p: { full_name: string | null; email: string | null } | null) => p?.full_name || p?.email || "an Admin";
+
+// Running budget: approved payments in date order, each deducted from the total approved project cost.
+export function budget(value: number, pays: Payment[]) {
+  const approved = pays.filter((x) => x.status === "approved")
+    .sort((a, b) => a.paid_on.localeCompare(b.paid_on) || a.recorded_at.localeCompare(b.recorded_at));
+  let left = Number(value);
+  const running = new Map<string, number>();
+  for (const x of approved) { left -= Number(x.amount); running.set(x.id, left); }
+  const spent = approved.reduce((s, x) => s + Number(x.amount), 0);
+  const pending = pays.filter((x) => x.status === "pending").reduce((s, x) => s + Number(x.amount), 0);
+  const byStage = new Map<string, number>();
+  for (const x of approved) byStage.set(x.stage, (byStage.get(x.stage) ?? 0) + Number(x.amount));
+  return { spent, pending, remaining: Number(value) - spent, running, byStage };
+}

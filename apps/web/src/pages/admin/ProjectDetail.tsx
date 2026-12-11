@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import ProjectPayments from "../../components/ProjectPayments";
 import QrSign from "../../components/QrSign";
 import { can, useAuth } from "../../lib/auth";
 import { buildCompletionPdf } from "../../lib/completionPdf";
@@ -260,6 +261,9 @@ export default function ProjectDetail() {
           {!weekly.length && <tr><td colSpan={6} className="mute">No weekly reports yet.</td></tr>}
         </tbody>
       </table></div>
+
+      <ProjectPayments p={p} vendors={as.filter((a) => a.vendors.status !== "rejected")
+        .map((a) => ({ id: a.vendors.id, company: a.vendors.company, boq: a.boq_amount }))} />
 
       <h2>Client reports and closeout</h2>
       {reports.map((r) => <ReportCard key={r.id} r={r} p={p} canPay={canPay} canIssue={canR}

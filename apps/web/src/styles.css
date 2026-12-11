@@ -66,3 +66,22 @@ canvas.sig{display:block;width:100%;height:140px}
 .step.done{opacity:.85}.step h3{margin:0}
 .big-btn{width:100%;padding:14px;font-size:17px;margin-top:8px}
 .vendor input,.vendor select,.vendor textarea{font-size:16px}
+.num{text-align:right}
+.row-btns.tight{margin-top:0;gap:6px}
+.small-input{font-size:13px;padding:4px 8px;width:140px}
+.ledger-filters{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.print-only{display:none}
+.approval{padding:10px 0;border-top:1px solid var(--line)}.approval:first-of-type{border-top:0}
+.signoff{margin-top:40px}
+@media print{
+  :root{color-scheme:light}
+  body{background:#fff;color:#000;font-size:11px}
+  .top,.no-print,button,.flash{display:none!important}
+  .print-only{display:block}
+  main{max-width:none;padding:0}
+  .panel{border:0;padding:0}
+  .facts{break-inside:avoid}
+  h2{break-after:avoid}
+  tr{break-inside:avoid}
+  .scroll{overflow:visible}
+}

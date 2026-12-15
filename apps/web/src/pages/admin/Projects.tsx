@@ -4,6 +4,8 @@ import { can, useAuth } from "../../lib/auth";
 import DeletionRequests from "../../components/DeletionRequests";
 import { errText, fmtDate, money, PROJECT_COLS, safeName, supabase, type Client, type Project } from "../../lib/supabase";
 
+type Fin = { project_id: string; capital: number; interest: number; spent: number; profit: number; projected_profit: number };
+
 export default function Projects() {
   const { profile } = useAuth();
   const nav = useNavigate();
@@ -13,6 +15,7 @@ export default function Projects() {
   const [busy, setBusy] = useState(false);
   const [clients, setClients] = useState<Client[]>([]);
   const [clientFilter, setClientFilter] = useState("");
+  const [fin, setFin] = useState<Map<string, Fin>>(new Map());
   // Filled from an existing client when the representative email matches one.
   const [clientName, setClientName] = useState("");
   const [repName, setRepName] = useState("");
@@ -21,6 +24,8 @@ export default function Projects() {
   function load() {
     supabase.from("projects").select(PROJECT_COLS).order("created_at", { ascending: false })
       .then(({ data, error }) => { if (error) setMsg(errText(error)); else setRows((data ?? []) as Project[]); });
+    supabase.rpc("project_finance_summary")
+      .then(({ data }) => setFin(new Map(((data ?? []) as Fin[]).map((f) => [f.project_id, f]))));
     supabase.from("clients").select("id,name,rep_name,rep_email").order("name")
       .then(({ data }) => setClients((data ?? []) as Client[]));
   }
@@ -113,22 +118,57 @@ export default function Projects() {
         </label>)}
       <div className="scroll">
         <table>
-          <thead><tr><th>Project</th><th>Client</th><th>Total cost</th><th>Status</th><th>Created</th></tr></thead>
+          <thead><tr><th>Project</th><th>Client</th><th>Total cost</th><th>Capital raised</th><th>Spent</th><th>Profit</th><th>Status</th><th>Created</th></tr></thead>
           <tbody>
             {shown.map((p) => (
               <tr key={p.id}>
                 <td><Link to={`/admin/projects/${p.id}`}><b>{p.name}</b></Link><div className="small mute">{p.address}</div></td>
                 <td>{p.client_name}<div className="small mute">{p.client_rep_email}</div></td>
                 <td className="nowrap">{money(p.value, p.currency)}</td>
+                <FinCells f={fin.get(p.id)} c={p.currency} />
                 <td><span className={`stamp ${p.status === "active" ? "ok" : "muted"}`}>{p.status}</span></td>
                 <td className="nowrap">{fmtDate(p.created_at)}</td>
               </tr>
             ))}
-            {!shown.length && <tr><td colSpan={5} className="mute">No projects yet.</td></tr>}
+            {!shown.length && <tr><td colSpan={8} className="mute">No projects yet.</td></tr>}
           </tbody>
         </table>
       </div>
+      {shown.length > 0 && <FinTotals rows={shown} fin={fin} />}
       <p className="small mute">{active.length} active · {rows.length - active.length} closed or archived</p>
     </div>
   );
+}
+
+function FinCells({ f, c }: { f?: Fin; c: string }) {
+  if (!f) return <><td className="mute">—</td><td className="mute">—</td><td className="mute">—</td></>;
+  return <>
+    <td className="nowrap">{money(f.capital, c)}{Number(f.interest) > 0 && <div className="small mute">interest {money(f.interest, c)}</div>}</td>
+    <td className="nowrap">{money(f.spent, c)}</td>
+    <td className="nowrap"><span className={f.profit < 0 ? "bad-t" : ""}>{money(f.profit, c)}</span>
+      <div className={`small ${f.projected_profit < 0 ? "bad-t" : "mute"}`}>projected {money(f.projected_profit, c)}</div></td>
+  </>;
+}
+
+// Totals across the listed projects, one line per currency.
+function FinTotals({ rows, fin }: { rows: Project[]; fin: Map<string, Fin> }) {
+  const by = new Map<string, { value: number; capital: number; interest: number; spent: number; profit: number; projected: number }>();
+  rows.forEach((p) => {
+    const f = fin.get(p.id); if (!f) return;
+    const t = by.get(p.currency) ?? { value: 0, capital: 0, interest: 0, spent: 0, profit: 0, projected: 0 };
+    t.value += Number(p.value); t.capital += Number(f.capital); t.interest += Number(f.interest); t.spent += Number(f.spent);
+    t.profit += Number(f.profit); t.projected += Number(f.projected_profit);
+    by.set(p.currency, t);
+  });
+  if (!by.size) return null;
+  return (
+    <div className="scroll"><table>
+      <thead><tr><th>Totals</th><th>Total cost</th><th>Capital raised</th><th>Interest</th><th>Spent</th><th>Profit so far</th><th>Projected profit</th></tr></thead>
+      <tbody>{[...by.entries()].map(([c, t]) => (
+        <tr key={c}><td><b>{c}</b></td><td className="nowrap">{money(t.value, c)}</td><td className="nowrap">{money(t.capital, c)}</td>
+          <td className="nowrap">{money(t.interest, c)}</td><td className="nowrap">{money(t.spent, c)}</td>
+          <td className={`nowrap ${t.profit < 0 ? "bad-t" : ""}`}>{money(t.profit, c)}</td>
+          <td className={`nowrap ${t.projected < 0 ? "bad-t" : ""}`}>{money(t.projected, c)}</td></tr>))}
+      </tbody>
+    </table></div>);
 }

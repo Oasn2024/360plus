@@ -151,6 +151,38 @@ select 'spent ' || sum(amount) filter (where status = 'approved') || ', remainin
 select 'recorder told: ' || string_agg(kind, ',' order by kind) from public.notifications
   where user_id = '00000000-0000-0000-0000-000000000002' and kind like 'payment_%';
 
+-- project finance: capital, interest, projected costs, profit. Admin only.
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select pg_temp.expect_error($q$select public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'bank_loan', ' ', 500000, 18, 24)$q$, 'Enter the bank');
+select pg_temp.expect_error($q$select public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'individual_loan', 'Mr Bello', 100000, 10)$q$, 'repayment period');
+select pg_temp.expect_error($q$select public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'company_cash', null, 0)$q$, 'above zero');
+select pg_temp.expect_error($q$insert into public.project_capital (project_id, source, amount) values ('10000000-0000-0000-0000-000000000001', 'other', 1)$q$, 'permission denied');
+select 'cap1 ' || (public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'bank_loan', 'Zenith Bank', 500000, 18, 24, current_date) is not null);
+select 'cap2 ' || (public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'individual_loan', 'Mr Bello', 100000, 10, 12) is not null);
+select 'cap3 ' || (public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'company_cash', null, 200000, 12, null) is not null);
+select public.save_capital((select id from public.project_capital where lender = 'Mr Bello'), '10000000-0000-0000-0000-000000000001',
+  'individual_loan', 'Mr Bello', 120000, 10, 12, null, 'Raised after review');
+select 'company cash interest rate: ' || interest_rate from public.project_capital where source = 'company_cash';
+select public.save_finance_plan('10000000-0000-0000-0000-000000000001', 50000, 300000, 20000, 10000, 'Initial plan');
+select public.save_finance_plan('10000000-0000-0000-0000-000000000001', 60000, 300000, 20000, 10000, 'Revised');
+select public.set_payment_cost_type((select id from public.project_payments where payee = 'Lagos State permits'), 'admin');
+select pg_temp.expect_error($q$select public.set_payment_cost_type((select id from public.project_payments where payee = 'Lagos State permits'), 'fun')$q$, 'Choose labor');
+-- value 1,250,000; approved: 72,000 contractor (labor), 3,500 permit (admin); interest 180,000 + 12,000
+select 'finance: ' || capital || ' capital, ' || interest || ' interest, ' || spent || ' spent, ' || projected_cost || ' projected cost, '
+  || profit || ' profit, ' || projected_profit || ' projected profit'
+  from public.project_finance_summary() where project_id = '10000000-0000-0000-0000-000000000001';
+select public.delete_capital((select id from public.project_capital where source = 'company_cash'));
+select 'capital entries: ' || count(*) from public.project_capital;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select 'vendor sees finance: ' || (select count(*) from public.project_capital) || '/' || (select count(*) from public.project_finance)
+  || '/' || (select count(*) from public.project_finance_summary());
+select pg_temp.expect_error($q$select public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'company_cash', null, 5)$q$, 'Admin only');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
+select 'client sees finance: ' || (select count(*) from public.project_capital) || '/' || (select count(*) from public.project_finance_summary());
+reset role;
+
 -- admin activity log: Super Admin only, records Admin actions with a readable summary
 select 'activity: ' || string_agg(coalesce(actor_name, '?') || ' | ' || coalesce(project_name, '-') || ' | ' || summary, E'\n' order by id)
   from public.admin_activity;

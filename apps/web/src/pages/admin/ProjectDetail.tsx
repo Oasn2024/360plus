@@ -2,6 +2,7 @@ import { Fragment, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import ProjectActivity from "../../components/ActivityLog";
 import EditProject from "../../components/EditProject";
+import ProjectFinance from "../../components/ProjectFinance";
 import PhotoGrid from "../../components/PhotoGrid";
 import ProjectPayments from "../../components/ProjectPayments";
 import QrSign from "../../components/QrSign";
@@ -327,6 +328,8 @@ export default function ProjectDetail() {
 
       <ProjectPayments p={p} vendors={as.filter((a) => a.vendors.status !== "rejected")
         .map((a) => ({ id: a.vendors.id, company: a.vendors.company, boq: a.boq_amount }))} />
+
+      <ProjectFinance p={p} />
 
       <h2>Client reports and closeout</h2>
       {reports.map((r) => <ReportCard key={r.id} r={r} p={p} canPay={canPay} canIssue={canR}

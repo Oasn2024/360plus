@@ -5,6 +5,7 @@ import EditProject from "../../components/EditProject";
 import PhotoGrid from "../../components/PhotoGrid";
 import ProjectPayments from "../../components/ProjectPayments";
 import QrSign from "../../components/QrSign";
+import StaffActivity from "../../components/StaffActivity";
 import WeeklyReports, { WEEKLY_COLS, type Weekly } from "../../components/WeeklyReports";
 import { can, useAuth } from "../../lib/auth";
 import { buildCompletionPdf } from "../../lib/completionPdf";
@@ -275,6 +276,8 @@ export default function ProjectDetail() {
           {!visits.length && <tr><td colSpan={6} className="mute">No QR check-ins yet.</td></tr>}
         </tbody>
       </table></div>
+
+      <StaffActivity projectId={p.id} currency={p.currency} />
 
       <WeeklyReports weekly={weekly} canReview={canR} onChanged={load} />
 

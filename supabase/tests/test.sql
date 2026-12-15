@@ -94,7 +94,7 @@ reset role;
 
 -- check-in rules: wrong place, success, double check-in, check-out
 create temp table qr as select qr_token, client_code from public.projects;
-grant select on qr to authenticated;
+grant select on qr to authenticated, service_role;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
 select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.60, 3.35)', 'not at the site');
 select 'checked in: ' || (public.check_in((select qr_token from qr), 6.4414, 3.4723) is not null);
@@ -360,4 +360,108 @@ select 'client kept: ' || count(*) from public.clients;
 
 select 'activity after deletions: ' || string_agg(coalesce(project_name, '-') || ' | ' || summary, E'\n' order by id)
   from public.admin_activity where id > (select max(id) - 8 from public.admin_activity);
+
+-- ---------------------------------------------------------------- staff access codes
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+insert into public.projects (id, name, address, client_name, value, currency, work_order_approved_on, site_lat, site_lng,
+  client_rep_name, client_rep_email, approval_doc_path)
+values ('10000000-0000-0000-0000-0000000000a1', 'Staff Test Site', '1 Marina', 'Adeyemi Holdings', 5000, 'USD', current_date, 6.45, 3.39,
+  'Bisi Adeyemi', 'rep@adeyemi.example', '10000000-0000-0000-0000-0000000000a1/approval.pdf');
+create temp table staff_code as select public.create_staff_member('Kemi Bello', 'Site engineer', '+2348035550000') as r;
+grant select on staff_code to authenticated, service_role;
+select 'staff code format ok: ' || ((r ->> 'code') ~ '^GH-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$') from staff_code;
+select pg_temp.expect_error('select code_hash from public.staff_members', 'permission denied');
+select pg_temp.expect_error($q$select public.create_staff_member(' ')$q$, 'Enter the staff');
+reset role;
+select 'activity: ' || summary from public.admin_activity where entity = 'staff_members';
+
+-- vendors and clients cannot make codes or call the sign-in function
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select pg_temp.expect_error($q$select public.create_staff_member('X')$q$, 'Only Admins');
+select pg_temp.expect_error($q$select public.staff_code_sign_in('x', '1.2.3.4')$q$, 'permission denied');
+select 'vendor sees staff projects: ' || count(*) from public.staff_projects();
+reset role;
+
+-- sign-in as the edge function (service role) would
+set role service_role;
+select 'wrong code: ' || (public.staff_code_sign_in('GH-0000-0000-0000', '1.2.3.4') ->> 'error');
+select 'typed loosely ok: ' || (public.staff_code_sign_in(lower(replace(r ->> 'code', '-', ' ')), '1.2.3.4') ->> 'ok') from staff_code;
+select public.staff_code_sign_in('nope' || g, '9.9.9.9') from generate_series(1, 8) g \g /dev/null
+select 'lockout: ' || (public.staff_code_sign_in(r ->> 'code', '9.9.9.9') ->> 'error') from staff_code;
+select 'other address still ok: ' || (public.staff_code_sign_in(r ->> 'code', '5.5.5.5') ->> 'ok') from staff_code;
+reset role;
+-- the edge function makes the sign-in account, then links it
+insert into auth.users (id, email, email_confirmed_at)
+select '00000000-0000-0000-0000-0000000000f1', 'staff-' || (r ->> 'id') || '@staff.360plus.invalid', now() from staff_code;
+set role service_role;
+select pg_temp.expect_error($q$select public.link_staff_user((select (r ->> 'id')::uuid from staff_code), '00000000-0000-0000-0000-000000000004')$q$, 'Not a staff sign-in account');
+select public.link_staff_user((r ->> 'id')::uuid, '00000000-0000-0000-0000-0000000000f1') from staff_code;
+reset role;
+select 'staff role: ' || role || ', ' || full_name from public.profiles where id = '00000000-0000-0000-0000-0000000000f1';
+
+-- staff work on active projects
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1');
+select 'staff projects: ' || string_agg(name, ', ') from public.staff_projects();
+select 'staff sees no project rows directly: ' || count(*) from public.projects;
+select pg_temp.expect_error($q$select public.staff_check_in(gen_random_uuid(), 6.45, 3.39)$q$, 'not active');
+select pg_temp.expect_error($q$select public.staff_check_in((select qr_token from public.projects limit 1), 6.45, 3.39)$q$, 'permission denied');
+reset role;
+create temp table staff_qr as select qr_token from public.projects where id = '10000000-0000-0000-0000-0000000000a1';
+grant select on staff_qr to authenticated, service_role;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1');
+select pg_temp.expect_error($q$select public.staff_check_in((select qr_token from staff_qr), 7.5, 3.39)$q$, 'not at the site');
+select 'checked in: ' || (public.staff_check_in((select qr_token from staff_qr), 6.4501, 3.3901) is not null);
+select 'scan status: ' || (public.staff_scan_status((select qr_token from staff_qr)) ->> 'checked_in_here');
+select pg_temp.expect_error($q$select public.staff_check_in((select qr_token from staff_qr), 6.45, 3.39)$q$, 'already checked in');
+select pg_temp.expect_error($q$select public.staff_check_out((select qr_token from staff_qr), null, null, 'Laid blocks', array['other/x.jpg'])$q$, 'Upload the photos again');
+select 'checked out: ' || (public.staff_check_out((select qr_token from staff_qr), null, null, 'Laid blocks',
+  array['10000000-0000-0000-0000-0000000000a1/' || public.my_staff_id() || '/a.jpg']) is not null);
+insert into public.staff_reports (project_id, staff_id, kind, summary, findings)
+values ('10000000-0000-0000-0000-0000000000a1', public.my_staff_id(), 'initial_inspection', 'Site is clear', 'Soft soil at north corner');
+insert into public.staff_inventory (project_id, staff_id, movement, item, quantity, unit)
+values ('10000000-0000-0000-0000-0000000000a1', public.my_staff_id(), 'received', 'Cement', 40, 'bags');
+insert into public.staff_receipts (project_id, staff_id, payee, amount, spent_on, description, receipt_path)
+values ('10000000-0000-0000-0000-0000000000a1', public.my_staff_id(), 'Dangote depot', 2500, current_date, 'Cement',
+  '10000000-0000-0000-0000-0000000000a1/' || public.my_staff_id() || '/r.pdf');
+select pg_temp.expect_error($q$insert into public.staff_receipts (project_id, staff_id, payee, amount, spent_on, description, receipt_path)
+  values ('10000000-0000-0000-0000-0000000000a1', public.my_staff_id(), 'X', 1, current_date, 'X', 'elsewhere/r.pdf')$q$, 'row-level security');
+select pg_temp.expect_error($q$insert into public.staff_reports (project_id, staff_id, kind, summary, submitted_at)
+  values ('10000000-0000-0000-0000-0000000000a1', public.my_staff_id(), 'site_report', 'x', now() - interval '9 days')$q$, 'permission denied');
+select pg_temp.expect_error($q$update public.staff_reports set summary = 'changed'$q$, 'permission denied');
+select 'staff entries: ' || (select count(*) from public.staff_reports) || ' report, ' || (select count(*) from public.staff_inventory)
+  || ' inventory, ' || (select count(*) from public.staff_receipts) || ' receipt';
+reset role;
+
+-- a vendor cannot write staff entries
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select pg_temp.expect_error($q$insert into public.staff_reports (project_id, staff_id, kind, summary)
+  values ('10000000-0000-0000-0000-0000000000a1', (select id from public.staff_members limit 1), 'site_report', 'x')$q$, 'row-level security');
+select 'vendor sees staff reports: ' || count(*) from public.staff_reports;
+reset role;
+
+-- admin sees everything, then revokes: access stops at once
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select 'admin sees staff entries: ' || (select count(*) from public.staff_visits) + (select count(*) from public.staff_reports)
+  + (select count(*) from public.staff_inventory) + (select count(*) from public.staff_receipts);
+select public.revoke_staff_code((r ->> 'id')::uuid) from staff_code;
+select pg_temp.expect_error($q$select public.revoke_staff_code((select (r ->> 'id')::uuid from staff_code))$q$, 'already revoked');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000f1');
+select 'revoked staff projects: ' || count(*) from public.staff_projects();
+select 'revoked staff sees own reports: ' || count(*) from public.staff_reports;
+select pg_temp.expect_error($q$select public.staff_check_in((select qr_token from staff_qr), 6.45, 3.39)$q$, 'Gohit staff only');
+reset role;
+set role service_role;
+select 'old code after revoke: ' || (public.staff_code_sign_in(r ->> 'code', '6.6.6.6') ->> 'error') from staff_code;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+create temp table staff_code2 as select public.reset_staff_code((r ->> 'id')::uuid) as code from staff_code;
+grant select on staff_code2 to service_role;
+reset role;
+set role service_role;
+select 'new code works: ' || (public.staff_code_sign_in(code, '6.6.6.6') ->> 'ok') from staff_code2;
+select 'old code dead: ' || (public.staff_code_sign_in(r ->> 'code', '6.6.6.7') ->> 'ok') from staff_code;
+reset role;
+select 'staff activity: ' || string_agg(summary, '; ' order by id) from public.admin_activity where entity = 'staff_members';
+
 select 'ALL TESTS PASSED';

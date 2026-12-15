@@ -8,6 +8,7 @@ const EMAIL_KINDS = new Set([
   "project_deletion_request", "project_deletion_approved", "project_deletion_rejected",
   "payment_pending", "payment_approved", "payment_denied",
   "doc_rejected", "doc_uploaded", "contract_assigned", "vendor_removed",
+  "weekly_report_approved", "weekly_report_rejected", "weekly_report_deleted", "weekly_report_resubmitted",
 ]);
 
 Deno.serve(async (req) => {

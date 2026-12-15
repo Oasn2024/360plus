@@ -116,6 +116,49 @@ insert into public.weekly_reports (project_id, vendor_id, week_ending, percent_c
 values ('10000000-0000-0000-0000-000000000001', public.my_vendor_id(), public.current_week_ending('10000000-0000-0000-0000-000000000001'), 100, 'All wiring complete');
 reset role;
 
+-- weekly report review: reject needs a comment, contractor fixes and resends, admin edits, approves, deletes
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select pg_temp.expect_error($q$insert into public.weekly_reports (project_id, vendor_id, week_ending, percent_complete, work_done, status)
+  values ('10000000-0000-0000-0000-000000000001', public.my_vendor_id(), current_date - 70, 10, 'x', 'approved')$q$, 'row-level security');
+select pg_temp.expect_error($q$insert into public.weekly_reports (project_id, vendor_id, week_ending, percent_complete, work_done, photo_paths)
+  values ('10000000-0000-0000-0000-000000000001', public.my_vendor_id(), current_date - 70, 10, 'x', '{other/folder/a.jpg}')$q$, 'row-level security');
+select pg_temp.expect_error($q$select public.review_weekly_report((select id from public.weekly_reports), true, 'ok')$q$, 'No permission');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select pg_temp.expect_error($q$select public.review_weekly_report((select id from public.weekly_reports), false, 'Bad')$q$, 'No permission');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select pg_temp.expect_error($q$select public.review_weekly_report((select id from public.weekly_reports), false, '  ')$q$, 'why you reject');
+select public.review_weekly_report((select id from public.weekly_reports), false, 'Add photos of the panel');
+select 'weekly after reject: ' || status || ' / ' || review_comment from public.weekly_reports;
+reset role;
+select 'vendor told of rejection: ' || count(*) from public.notifications
+  where kind = 'weekly_report_rejected' and body like '%Add photos of the panel%' and user_id = '00000000-0000-0000-0000-000000000003';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select pg_temp.expect_error($q$select public.resubmit_weekly_report((select id from public.weekly_reports), 100, 'All wiring complete', null, null, '{elsewhere/x.jpg}')$q$, 'Photos must be uploaded');
+select public.resubmit_weekly_report((select id from public.weekly_reports), 100, 'All wiring complete', null, null,
+  array['10000000-0000-0000-0000-000000000001/' || public.my_vendor_id() || '/w1.jpg', '10000000-0000-0000-0000-000000000001/' || public.my_vendor_id() || '/w2.jpg']);
+select pg_temp.expect_error($q$select public.resubmit_weekly_report((select id from public.weekly_reports), 100, 'x', null, null, '{}')$q$, 'Only a rejected report');
+select 'vendor sees status: ' || status || ', photos ' || cardinality(photo_paths) from public.weekly_reports;
+reset role;
+select 'admins told of resend: ' || count(*) from public.notifications where kind = 'weekly_report_resubmitted';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select pg_temp.expect_error($q$select public.admin_update_weekly_report((select id from public.weekly_reports), 100, 'x', null, null, '{new/photo.jpg}')$q$, 'only be removed');
+select public.admin_update_weekly_report((select id from public.weekly_reports), 100, ' All wiring complete ', ' ', 'Snag list',
+  (select photo_paths[1:1] from public.weekly_reports));
+select public.review_weekly_report((select id from public.weekly_reports), true, 'Good work, matches site visit');
+select 'weekly after edit+approve: ' || status || ', ' || work_done || ', issues ' || coalesce(issues, 'none') || ', next ' || next_week
+  || ', photos ' || cardinality(photo_paths) || ', edited ' || (edited_at is not null) from public.weekly_reports;
+reset role;
+insert into public.weekly_reports (project_id, vendor_id, week_ending, percent_complete, work_done)
+  select '10000000-0000-0000-0000-000000000001', vendor_id, week_ending - 7, 40, 'Old week' from public.weekly_reports;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.delete_weekly_report((select id from public.weekly_reports where work_done = 'Old week'), 'Duplicate');
+select 'weekly reports left: ' || count(*) from public.weekly_reports;
+select 'weekly activity: ' || string_agg(summary, ' | ' order by id) from public.admin_activity where entity = 'weekly_reports';
+reset role;
+select 'vendor told of deletion: ' || count(*) from public.notifications where kind = 'weekly_report_deleted' and body like '%Reason: Duplicate%';
+
 -- expired document blocks check-in
 update public.vendor_documents set expires_on = current_date - 1 where name = 'Electrical licence';
 select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
@@ -275,10 +318,42 @@ select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
 select 'client sees projects: ' || count(*) from public.projects;
 select 'client sees vendors table rows: ' || count(*) from public.vendors;
 reset role;
+-- compiled reports are drafts until sent; drafts can be discarded
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select 'draft compiled: ' || (public.compile_client_report('10000000-0000-0000-0000-000000000001', 'progress') is not null);
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
+select 'client sees drafts: ' || count(*) from public.client_reports;
+reset role;
+select 'client notified of draft: ' || count(*) from public.notifications where kind = 'report_assigned';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.send_client_report((select id from public.client_reports));
+select pg_temp.expect_error('select public.send_client_report((select id from public.client_reports))', 'Already sent');
+select pg_temp.expect_error('select public.discard_client_report((select id from public.client_reports))', 'not yet sent');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
+select 'client sees sent report: ' || count(*) from public.client_reports;
+reset role;
+select 'client notified once: ' || count(*) from public.notifications where kind = 'report_assigned';
+delete from public.client_reports;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
 select 'report compiled: ' || (public.compile_client_report('10000000-0000-0000-0000-000000000001', 'completion') is not null);
 select 'report pct: ' || percent_complete || ', contractors: ' || array_to_string(contractors, ', ') from public.client_reports;
-select public.issue_completion_report((select id from public.client_reports), '10000000-0000-0000-0000-000000000001/completion.pdf', 250000);
+select pg_temp.expect_error('select public.send_client_report((select id from public.client_reports))', 'Generate the completion report PDF first');
+select public.save_completion_pdf((select id from public.client_reports), '10000000-0000-0000-0000-000000000001/completion-draft.pdf', 1);
+select public.save_completion_pdf((select id from public.client_reports), '10000000-0000-0000-0000-000000000001/completion.pdf', 250000);
+select pg_temp.expect_error($q$select public.save_completion_pdf((select id from public.client_reports), 'other/x.pdf', 1)$q$, 'PDF missing');
+select 'emails before send: ' || count(*) from public.outbound_emails;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
+select 'client sees unsent completion: ' || count(*) from public.client_reports;
+select pg_temp.expect_error($q$select public.sign_jcf('00000000-0000-0000-0000-0000000000aa', 'x', 'y')$q$, 'Report not found');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.send_client_report((select id from public.client_reports));
+select 'sent: balance ' || balance_due || ', shared ' || (shared_at is not null) || ', issued ' || (issued_at is not null) from public.client_reports;
+select pg_temp.expect_error($q$select public.issue_completion_report((select id from public.client_reports), 'x.pdf', 1)$q$, 'already issued');
+
 select pg_temp.expect_error($q$select public.issue_completion_report((select id from public.client_reports), 'x.pdf', 1)$q$, 'already issued');
 reset role;
 select 'completion email to ' || to_email || ' cc ' || array_to_string(cc, ',') || ' attach ' || attachment_path from public.outbound_emails;

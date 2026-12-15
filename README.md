@@ -30,6 +30,13 @@ Three apps on one free Supabase backend:
 - Weekly progress report, due Friday 7 pm in the client's time zone.
 - Document expiry reminders at 30, 14, 7 and 0 days; check-in is blocked while a document is expired.
 
+**Gohit staff (web)**
+- Admins create a personal access code per staff member on the **Staff codes** page (shown once, copy button). Codes look like `GH-7K2M-Q9XD-4HTP`, have 60 random bits and are stored only as a hash.
+- Staff sign in with the code alone ("Gohit staff? Sign in with your staff code"), no email needed, then on any active project: submit initial site inspection and site reports with photos, scan the site QR sign to check in and out, record inventory and upload receipts.
+- Admins can issue a new code or revoke one; revoking signs the person out at once. 8 wrong codes from one address locks it out for 15 minutes.
+- Admins see staff check-ins, reports (photo grid), inventory and receipts on each project page.
+- Needs the `staff-login` edge function: `supabase functions deploy staff-login --no-verify-jwt`.
+
 **Client (web)**
 - Sign in, enter the project access code, view shared reports and contractors.
 - Sign the Job Completion Form on screen. That closes the project, deactivates the QR code and starts payment approval.

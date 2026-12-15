@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import SignaturePad, { type SignaturePadHandle } from "../../components/SignaturePad";
+import VendorWeekly from "./VendorWeekly";
 import { useAuth } from "../../lib/auth";
+import { compressImage } from "../../lib/image";
 import { daysUntil, errText, fmtDate, money, safeName, signedUrl, supabase } from "../../lib/supabase";
 
 // Contractor (vendor) portal: the same steps as the phone app, in any phone or computer browser.
@@ -177,17 +179,6 @@ function Onboarding() {
   );
 }
 
-// Shrink phone photos before upload (about 200-300 KB each) to stay within free storage.
-async function compressImage(f: File): Promise<Blob> {
-  if (!/^image\/(jpeg|png|webp)$/.test(f.type)) return f;
-  const bmp = await createImageBitmap(f);
-  const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-  const c = document.createElement("canvas");
-  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
-  c.getContext("2d")!.drawImage(bmp, 0, 0, c.width, c.height);
-  return await new Promise((r) => c.toBlob((b) => r(b ?? f), "image/jpeg", 0.7));
-}
-
 function DocUpload({ vendorId, kind, defaultName, onDone }: { vendorId: string; kind: Doc["kind"]; defaultName?: string; onDone: () => void }) {
   const [name, setName] = useState(defaultName ?? (kind === "government_id" ? ID_TYPES[0] : kind === "utility_bill" ? "Utility bill" : ""));
   const [expiry, setExpiry] = useState("");
@@ -314,22 +305,6 @@ export function VendorProject() {
       if (error) throw error;
     }, "Contract signed. Gohit 360 will send your mobilization plan next.");
   };
-  const submitWeekly = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const form = e.currentTarget, f = new FormData(form);
-    act(async () => {
-      const { data: week, error: wErr } = await supabase.rpc("current_week_ending", { pid: p.id });
-      if (wErr) throw wErr;
-      const { error } = await supabase.from("weekly_reports").insert({
-        project_id: p.id, vendor_id: v.vendor!.id, week_ending: week,
-        percent_complete: Math.min(100, Math.max(0, Number(f.get("pct")))),
-        work_done: String(f.get("done")).trim(), issues: String(f.get("issues")).trim() || null, next_week: String(f.get("next")).trim() || null,
-      });
-      if (error) throw error.code === "23505" ? new Error("You already sent this week's report.") : error;
-      form.reset();
-    }, "Weekly report submitted.");
-  };
-
   return (
     <div className="narrow vendor">
       <p><Link to="/vendor">← Back</Link></p>
@@ -367,15 +342,7 @@ export function VendorProject() {
         <div className="panel"><h3>Site check-in</h3>
           <p className="small">{v.openVisitProject === p.id ? "You're checked in. Scan the QR sign at the entrance again with your phone camera to check out." :
             "When you arrive, scan the QR sign at the site entrance with your phone camera. Scan it again when you leave."}</p></div>
-        <form className="panel stack-form" onSubmit={submitWeekly}>
-          <h3>Weekly progress report</h3>
-          <p className="small mute">Due Friday 7 pm ({p.timezone} time).</p>
-          <label>Percent complete (0-100)<input name="pct" type="number" min={0} max={100} required /></label>
-          <label>Work done this week<textarea name="done" required rows={3} /></label>
-          <label>Issues or delays<input name="issues" /></label>
-          <label>Plan for next week<input name="next" /></label>
-          <button disabled={busy}>Submit report</button>
-        </form>
+        <VendorWeekly projectId={p.id} vendorId={v.vendor.id} timezone={p.timezone} />
       </>)}
     </div>);
 }

@@ -4,6 +4,7 @@ import ProjectActivity from "../../components/ActivityLog";
 import EditProject from "../../components/EditProject";
 import ProjectPayments from "../../components/ProjectPayments";
 import QrSign from "../../components/QrSign";
+import StaffActivity from "../../components/StaffActivity";
 import { can, useAuth } from "../../lib/auth";
 import { buildCompletionPdf } from "../../lib/completionPdf";
 import { buildContractPdf, contractTemplate } from "../../lib/contractPdf";
@@ -299,6 +300,8 @@ export default function ProjectDetail() {
           {!visits.length && <tr><td colSpan={6} className="mute">No QR check-ins yet.</td></tr>}
         </tbody>
       </table></div>
+
+      <StaffActivity projectId={p.id} currency={p.currency} />
 
       <h2>Weekly progress reports</h2>
       <div className="scroll"><table>

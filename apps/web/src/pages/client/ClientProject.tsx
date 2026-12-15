@@ -5,7 +5,7 @@ import { useAuth } from "../../lib/auth";
 import { errText, fmtDate, money, PROJECT_COLS, signedUrl, supabase, TRADES, type Project } from "../../lib/supabase";
 
 type Report = { id: string; kind: "progress" | "completion"; percent_complete: number; summary: string; contractors: string[];
-  assigned_at: string; jcf_signed_at: string | null; jcf_signer_name: string | null; jcf_signature_path: string | null; payment_approved_at: string | null;
+  assigned_at: string; shared_at: string | null; jcf_signed_at: string | null; jcf_signer_name: string | null; jcf_signature_path: string | null; payment_approved_at: string | null;
   pdf_path: string | null; balance_due: number | null; issued_at: string | null; payment_due_on: string | null; balance_paid_at: string | null };
 
 export default function ClientProject() {
@@ -22,8 +22,8 @@ export default function ClientProject() {
   async function load() {
     const [a, b, c] = await Promise.all([
       supabase.from("projects").select(PROJECT_COLS).eq("id", id!).single(),
-      supabase.from("client_reports").select("id,kind,percent_complete,summary,contractors,assigned_at,jcf_signed_at,jcf_signer_name,jcf_signature_path,payment_approved_at,pdf_path,balance_due,issued_at,payment_due_on,balance_paid_at")
-        .eq("project_id", id!).order("assigned_at", { ascending: false }),
+      supabase.from("client_reports").select("id,kind,percent_complete,summary,contractors,assigned_at,shared_at,jcf_signed_at,jcf_signer_name,jcf_signature_path,payment_approved_at,pdf_path,balance_due,issued_at,payment_due_on,balance_paid_at")
+        .eq("project_id", id!).order("shared_at", { ascending: false }),
       supabase.rpc("project_contractors", { pid: id }),
     ]);
     setP(a.data as Project); setReports((b.data ?? []) as Report[]); setContractors((c.data ?? []) as { company: string; trade: string }[]);
@@ -60,7 +60,7 @@ export default function ClientProject() {
         <p className="mute">{p.address}</p>
         {latest ? (
           <div className="panel">
-            <span className="small mute">Overall progress · report shared {fmtDate(latest.assigned_at)}</span>
+            <span className="small mute">Overall progress · report shared {fmtDate(latest.shared_at ?? latest.assigned_at)}</span>
             <div className="big">{latest.percent_complete}%</div>
             <div className="meter"><i style={{ width: `${latest.percent_complete}%` }} /></div>
             <p className="pre">{latest.summary}</p>
@@ -69,7 +69,7 @@ export default function ClientProject() {
         <h2>Contractors on site</h2>
         <ul>{contractors.map((c) => <li key={c.company}><b>{c.company}</b> · {TRADES[c.trade] ?? c.trade}</li>)}</ul>
         {reports.length > 1 && (<><h2>Earlier reports</h2>
-          <ul>{reports.slice(1).map((r) => <li key={r.id}>{fmtDate(r.assigned_at)} · {r.kind} · {r.percent_complete}%</li>)}</ul></>)}
+          <ul>{reports.slice(1).map((r) => <li key={r.id}>{fmtDate(r.shared_at ?? r.assigned_at)} · {r.kind} · {r.percent_complete}%</li>)}</ul></>)}
       </div>
       <div>
         {completion?.issued_at && (

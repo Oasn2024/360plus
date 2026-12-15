@@ -2,9 +2,11 @@ import { Fragment, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import ProjectActivity from "../../components/ActivityLog";
 import EditProject from "../../components/EditProject";
+import PhotoGrid from "../../components/PhotoGrid";
 import ProjectPayments from "../../components/ProjectPayments";
 import QrSign from "../../components/QrSign";
 import StaffActivity from "../../components/StaffActivity";
+import WeeklyReports, { WEEKLY_COLS, type Weekly } from "../../components/WeeklyReports";
 import { can, useAuth } from "../../lib/auth";
 import { buildCompletionPdf } from "../../lib/completionPdf";
 import {
@@ -20,8 +22,7 @@ type Assignment = {
 };
 type Visit = { id: string; check_in_at: string; check_out_at: string | null; check_in_lat: number | null; check_in_lng: number | null;
   delivery_log: string | null; photo_paths: string[]; auto_closed: boolean; vendors: { company: string } };
-type Weekly = { id: string; week_ending: string; percent_complete: number; work_done: string; issues: string | null; next_week: string | null; vendors: { company: string } };
-type Report = { id: string; kind: string; percent_complete: number; summary: string; contractors: string[]; assigned_at: string; jcf_signed_at: string | null;
+type Report = { id: string; kind: string; percent_complete: number; summary: string; contractors: string[]; assigned_at: string; shared_at: string | null; jcf_signed_at: string | null;
   jcf_signer_name: string | null; jcf_signature_path: string | null; payment_approved_at: string | null;
   pdf_path: string | null; balance_due: number | null; issued_at: string | null; payment_due_on: string | null; balance_paid_at: string | null };
 
@@ -66,9 +67,9 @@ export default function ProjectDetail() {
         .eq("project_id", id!).order("created_at"),
       supabase.from("site_visits").select("id,check_in_at,check_out_at,check_in_lat,check_in_lng,delivery_log,photo_paths,auto_closed,vendors(company)")
         .eq("project_id", id!).order("check_in_at", { ascending: false }).limit(100),
-      supabase.from("weekly_reports").select("id,week_ending,percent_complete,work_done,issues,next_week,vendors(company)")
+      supabase.from("weekly_reports").select(WEEKLY_COLS)
         .eq("project_id", id!).order("week_ending", { ascending: false }).limit(100),
-      supabase.from("client_reports").select("id,kind,percent_complete,summary,contractors,assigned_at,jcf_signed_at,jcf_signer_name,jcf_signature_path,payment_approved_at,pdf_path,balance_due,issued_at,payment_due_on,balance_paid_at")
+      supabase.from("client_reports").select("id,kind,percent_complete,summary,contractors,assigned_at,shared_at,jcf_signed_at,jcf_signer_name,jcf_signature_path,payment_approved_at,pdf_path,balance_due,issued_at,payment_due_on,balance_paid_at")
         .eq("project_id", id!).order("assigned_at", { ascending: false }),
     ]);
     const firstErr = [a, b, c, d, e].find((r) => r.error)?.error;
@@ -117,28 +118,44 @@ export default function ProjectDetail() {
   async function compile(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    run("Report compiled and shared with the client.", () => supabase.rpc("compile_client_report", {
+    run("Draft report compiled. Check it below, then send it to the client.", () => supabase.rpc("compile_client_report", {
       pid: id, p_kind: f.get("kind"), p_summary: String(f.get("summary") || "") || null,
     }));
   }
 
-  async function issue(r: Report, balance: number) {
+  // Step 1 for a completion report: build the PDF and keep it for checking. Nothing is emailed.
+  async function generate(r: Report, balance: number) {
     if (!p) return;
     setMsg(null);
     try {
       const blob = await buildCompletionPdf(p, r, balance);
-      const path = `${p.id}/completion-${r.id}.pdf`;
+      const path = `${p.id}/completion-${r.id}-${Date.now()}.pdf`;
       const up = await supabase.storage.from("project-docs").upload(path, blob, { contentType: "application/pdf", upsert: false });
-      if (up.error && !/exists/i.test(up.error.message)) return setMsg({ t: errText(up.error), err: true });
-      run(`Completion report emailed to ${p.client_rep_email} with all Admins copied. Payment is due in 30 days.`,
-        () => supabase.rpc("issue_completion_report", { report: r.id, p_pdf_path: path, p_balance: balance }));
+      if (up.error) return setMsg({ t: errText(up.error), err: true });
+      await run("Completion report PDF generated. Open it to check, then send it to the client.",
+        () => supabase.rpc("save_completion_pdf", { report: r.id, p_pdf_path: path, p_balance: balance }));
     } catch (e) { setMsg({ t: errText(e), err: true }); }
+  }
+  // Step 2: share with the client. A completion report is also emailed to the client representative.
+  function send(r: Report) {
+    if (!p) return;
+    const to = r.kind === "completion" ? `Email the completion report to ${p.client_rep_email} with all Admins copied?` : `Share this progress report with ${p.client_name}?`;
+    if (!window.confirm(to)) return;
+    run(r.kind === "completion"
+      ? `Completion report emailed to ${p.client_rep_email} with all Admins copied. Payment is due in 30 days.`
+      : `Progress report shared with ${p.client_name}.`,
+      () => supabase.rpc("send_client_report", { report: r.id }));
   }
 
   if (!p) return <p className="mute">Loading…</p>;
   const active = p.status === "active";
   const since7 = Date.now() - 7 * 864e5;
   const onSite = visits.filter((v) => !v.check_out_at).length;
+  // Every photo on the project in one place, newest first.
+  const allPhotos = [
+    ...visits.flatMap((v) => v.photo_paths.map((path) => ({ path, at: v.check_out_at ?? v.check_in_at, caption: `${v.vendors.company} · site visit ${fmtDate(v.check_in_at)}` }))),
+    ...weekly.flatMap((w) => w.photo_paths.map((path) => ({ path, at: w.submitted_at, caption: `${w.vendors.company} · week ending ${fmtDate(w.week_ending)}` }))),
+  ].sort((a, b) => b.at.localeCompare(a.at));
 
   return (
     <div>
@@ -254,7 +271,7 @@ export default function ProjectDetail() {
             <td className="nowrap">{v.check_out_at ? fmtTime(v.check_out_at) : <span className="stamp ok">On site</span>}{v.auto_closed && <div className="small warn-t">Auto-closed</div>}</td>
             <td className="small">{v.check_in_lat != null ? `${v.check_in_lat.toFixed(4)}, ${v.check_in_lng!.toFixed(4)}` : "—"}</td>
             <td>{v.delivery_log ?? "—"}</td>
-            <td>{v.photo_paths.map((ph, i) => <button key={ph} className="link small" onClick={() => openFile("site-photos", ph)}>Photo {i + 1} </button>)}</td>
+            <td>{v.photo_paths.length ? <PhotoGrid compact bucket="site-photos" photos={v.photo_paths.map((path) => ({ path }))} /> : "—"}</td>
           </tr>))}
           {!visits.length && <tr><td colSpan={6} className="mute">No QR check-ins yet.</td></tr>}
         </tbody>
@@ -262,15 +279,10 @@ export default function ProjectDetail() {
 
       <StaffActivity projectId={p.id} currency={p.currency} />
 
-      <h2>Weekly progress reports</h2>
-      <div className="scroll"><table>
-        <thead><tr><th>Vendor</th><th>Week ending</th><th>Complete</th><th>Work done</th><th>Issues</th><th>Next week</th></tr></thead>
-        <tbody>{weekly.map((w) => (
-          <tr key={w.id}><td><b>{w.vendors.company}</b></td><td className="nowrap">{fmtDate(w.week_ending)}</td><td><b>{w.percent_complete}%</b></td>
-            <td>{w.work_done}</td><td>{w.issues ?? "—"}</td><td>{w.next_week ?? "—"}</td></tr>))}
-          {!weekly.length && <tr><td colSpan={6} className="mute">No weekly reports yet.</td></tr>}
-        </tbody>
-      </table></div>
+      <WeeklyReports weekly={weekly} canReview={canR} onChanged={load} />
+
+      <h2>Project photos <span className="small mute">· {allPhotos.length} from check-outs and weekly reports</span></h2>
+      <PhotoGrid bucket="site-photos" photos={allPhotos} empty="No photos yet. Contractors add them when they check out or send a weekly report." />
 
       <ProjectPayments p={p} vendors={as.filter((a) => a.vendors.status !== "rejected")
         .map((a) => ({ id: a.vendors.id, company: a.vendors.company, boq: a.boq_amount }))} />
@@ -279,13 +291,15 @@ export default function ProjectDetail() {
       {reports.map((r) => <ReportCard key={r.id} r={r} p={p} canPay={canPay} canIssue={canR}
         onPay={() => run("Payment approved.", () => supabase.rpc("approve_payment", { report: r.id }))}
         onBalancePaid={() => run("Balance recorded as paid. Reminders stopped.", () => supabase.rpc("record_balance_paid", { report: r.id }))}
-        onIssue={(balance) => issue(r, balance)} onOpen={(path) => openFile("project-docs", path)} />)}
+        onGenerate={(balance) => generate(r, balance)} onSend={() => send(r)}
+        onDiscard={() => window.confirm("Discard this draft report?") && run("Draft discarded.", () => supabase.rpc("discard_client_report", { report: r.id }))}
+        onOpen={(path) => openFile("project-docs", path)} />)}
       {active && canR && (
         <form onSubmit={compile} className="panel stack-form">
-          <p className="small mute">Compiling takes each vendor's latest weekly report and shares one report with {p.client_name}. A completion report asks the client to sign the Job Completion Form, which closes the project.</p>
+          <p className="small mute">Compiling takes each vendor's latest weekly report that was not rejected and makes a draft only Admins can see. Check it, then use Send to client. A completion report asks the client to sign the Job Completion Form, which closes the project.</p>
           <label>Report type<select name="kind"><option value="progress">Progress report</option><option value="completion">Completion report (client signs JCF)</option></select></label>
           <label>Summary for the client (optional, otherwise built from vendor reports)<textarea name="summary" /></label>
-          <div><button>Compile and share with client</button></div>
+          <div><button>Compile draft report</button></div>
         </form>)}
 
       {profile?.is_super_admin && <ProjectActivity projectId={p.id} />}
@@ -372,27 +386,42 @@ function DeleteProject({ p, profile, activeVendors }: { p: Project; profile: Pro
   );
 }
 
-function ReportCard({ r, p, canPay, canIssue, onPay, onBalancePaid, onIssue, onOpen }: {
+function ReportCard({ r, p, canPay, canIssue, onPay, onBalancePaid, onGenerate, onSend, onDiscard, onOpen }: {
   r: Report; p: Project; canPay: boolean; canIssue: boolean; onPay: () => void; onBalancePaid: () => void;
-  onIssue: (balance: number) => void; onOpen: (path: string) => void;
+  onGenerate: (balance: number) => Promise<void>; onSend: () => void; onDiscard: () => void; onOpen: (path: string) => void;
 }) {
   const [sig, setSig] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => { if (r.jcf_signature_path) signedUrl("signatures", r.jcf_signature_path).then((u) => setSig(u ?? null)); }, [r.jcf_signature_path]);
   const left = r.payment_due_on ? daysUntil(r.payment_due_on) : null;
+  const draft = !r.shared_at;
+  const completion = r.kind === "completion";
   return (
     <div className="panel report">
-      <div className="titlebar"><b>{r.kind === "completion" ? "Completion report" : "Progress report"} · {r.percent_complete}%</b><span className="small mute">Shared {fmtDate(r.assigned_at)}</span></div>
+      <div className="titlebar"><b>{completion ? "Completion report" : "Progress report"} · {r.percent_complete}%</b>
+        {draft ? <span className="stamp warn">Draft · not sent to client</span> : <span className="small mute">Sent to client {fmtDate(r.shared_at)}</span>}</div>
       <p className="pre">{r.summary}</p>
-      {r.kind === "completion" && !r.issued_at && (canIssue ? (
+      {draft && completion && !r.issued_at && (canIssue ? (<>
         <form className="inline-form" onSubmit={async (e) => {
           e.preventDefault(); setBusy(true);
-          await onIssue(Number(new FormData(e.currentTarget).get("balance"))); setBusy(false);
+          await onGenerate(Number(new FormData(e.currentTarget).get("balance"))); setBusy(false);
         }}>
-          <label>Balance due ({p.currency})<input name="balance" type="number" min="0" step="0.01" required /></label>
-          <button disabled={busy || !p.client_rep_email}>{busy ? "Sending…" : "Generate PDF and email client"}</button>
-          <p className="small mute">Emails the completion report to {p.client_rep_email ?? "the client representative (add one first)"} with every Admin copied. Payment is due in 30 days, with reminders on day 14 and day 29.</p>
-        </form>) : <span className="stamp warn">Completion report not yet issued</span>)}
+          <label>Balance due ({p.currency})<input name="balance" type="number" min="0" step="0.01" required defaultValue={r.balance_due ?? undefined} /></label>
+          <button className={r.pdf_path ? "ghost" : ""} disabled={busy}>{busy ? "Generating…" : r.pdf_path ? "Generate PDF again" : "Generate PDF"}</button>
+        </form>
+        {r.pdf_path && <p className="small" style={{ marginTop: 10 }}>PDF ready · balance due {money(r.balance_due ?? 0, p.currency)} · <button className="link" onClick={() => onOpen(r.pdf_path!)}>Open PDF to check</button></p>}
+        <div className="row-btns">
+          <button onClick={onSend} disabled={busy || !r.pdf_path || !p.client_rep_email}>Send to client</button>
+          <button className="ghost small" onClick={onDiscard} disabled={busy}>Discard draft</button>
+        </div>
+        <p className="small mute">{!r.pdf_path ? "Generate the PDF first. " : ""}Send to client emails the completion report to {p.client_rep_email ?? "the client representative (add one to the project first)"} with every Admin copied. Payment is due in 30 days, with reminders on day 14 and day 29.</p>
+      </>) : <span className="stamp warn">Completion report not yet sent</span>)}
+      {draft && !completion && canIssue && (
+        <div className="row-btns">
+          <button onClick={onSend}>Send to client</button>
+          <button className="ghost small" onClick={onDiscard}>Discard draft</button>
+          <span className="small mute">The client can't see this report until you send it.</span>
+        </div>)}
       {r.issued_at && (
         <div className="cols">
           <div>

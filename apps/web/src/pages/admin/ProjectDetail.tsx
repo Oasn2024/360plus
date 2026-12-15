@@ -6,19 +6,22 @@ import ProjectPayments from "../../components/ProjectPayments";
 import QrSign from "../../components/QrSign";
 import { can, useAuth } from "../../lib/auth";
 import { buildCompletionPdf } from "../../lib/completionPdf";
+import { buildContractPdf, contractTemplate } from "../../lib/contractPdf";
 import {
   daysUntil, DELETION_COLS, errText, fmtDate, fmtTime, money, PROJECT_COLS, signedUrl, supabase, TRADES,
   type Deletion, type Project, type Profile, type Stage,
 } from "../../lib/supabase";
 
-type Doc = { id: string; kind: string; name: string; file_path: string; expires_on: string | null; status: string; matches_ids: boolean | null };
-type Vendor = { id: string; company: string; trade: string; email: string; status: string; review_note: string | null; vendor_documents: Doc[] };
+type Doc = { id: string; kind: string; name: string; file_path: string; expires_on: string | null; status: string; matches_ids: boolean | null; review_note: string | null };
+type Member = { id: string; full_name: string; email: string; phone: string | null; job_title: string | null; user_id: string | null; active: boolean };
+type Vendor = { id: string; company: string; trade: string; email: string; status: string; review_note: string | null; vendor_documents: Doc[]; vendor_team_members: Member[] };
 type Assignment = {
   id: string; stage: Stage; boq_amount: number | null; boq_file_path: string | null; contract_file_path: string | null;
-  contract_signed_at: string | null; signer_name: string | null; mobilized_at: string | null; vendors: Vendor;
+  contract_signed_at: string | null; signer_name: string | null; signature_path: string | null; mobilized_at: string | null;
+  contract_terms: string | null; contract_generated_at: string | null; vendors: Vendor;
 };
 type Visit = { id: string; check_in_at: string; check_out_at: string | null; check_in_lat: number | null; check_in_lng: number | null;
-  delivery_log: string | null; photo_paths: string[]; auto_closed: boolean; vendors: { company: string } };
+  delivery_log: string | null; photo_paths: string[]; auto_closed: boolean; vendors: { company: string }; vendor_team_members: { full_name: string } | null };
 type Weekly = { id: string; week_ending: string; percent_complete: number; work_done: string; issues: string | null; next_week: string | null; vendors: { company: string } };
 type Report = { id: string; kind: string; percent_complete: number; summary: string; contractors: string[]; assigned_at: string; jcf_signed_at: string | null;
   jcf_signer_name: string | null; jcf_signature_path: string | null; payment_approved_at: string | null;
@@ -61,9 +64,9 @@ export default function ProjectDetail() {
     const [a, b, c, d, e] = await Promise.all([
       supabase.from("projects").select(PROJECT_COLS).eq("id", id!).single(),
       supabase.from("project_vendors")
-        .select("id,stage,boq_amount,boq_file_path,contract_file_path,contract_signed_at,signer_name,mobilized_at,vendors(id,company,trade,email,status,review_note,vendor_documents(id,kind,name,file_path,expires_on,status,matches_ids))")
+        .select("id,stage,boq_amount,boq_file_path,contract_file_path,contract_signed_at,signer_name,signature_path,mobilized_at,contract_terms,contract_generated_at,vendors(id,company,trade,email,status,review_note,vendor_documents(id,kind,name,file_path,expires_on,status,matches_ids,review_note),vendor_team_members(id,full_name,email,phone,job_title,user_id,active))")
         .eq("project_id", id!).order("created_at"),
-      supabase.from("site_visits").select("id,check_in_at,check_out_at,check_in_lat,check_in_lng,delivery_log,photo_paths,auto_closed,vendors(company)")
+      supabase.from("site_visits").select("id,check_in_at,check_out_at,check_in_lat,check_in_lng,delivery_log,photo_paths,auto_closed,vendors(company),vendor_team_members(full_name)")
         .eq("project_id", id!).order("check_in_at", { ascending: false }).limit(100),
       supabase.from("weekly_reports").select("id,week_ending,percent_complete,work_done,issues,next_week,vendors(company)")
         .eq("project_id", id!).order("week_ending", { ascending: false }).limit(100),
@@ -111,6 +114,20 @@ export default function ProjectDetail() {
     const up = await supabase.storage.from("contracts").upload(path, file);
     if (up.error) return setMsg({ t: errText(up.error), err: true });
     run("Contract documents uploaded.", () => supabase.from("project_vendors").update({ contract_file_path: path }).eq("id", a.id));
+  }
+
+  async function signedCopy(a: Assignment) {
+    if (!p) return;
+    try {
+      let png: ArrayBuffer | null = null;
+      if (a.signature_path) { const d = await supabase.storage.from("signatures").download(a.signature_path); png = d.data ? await d.data.arrayBuffer() : null; }
+      const blob = await buildContractPdf({ project: p, company: a.vendors.company, trade: TRADES[a.vendors.trade] ?? a.vendors.trade, boq_amount: a.boq_amount },
+        a.contract_terms!, { name: a.signer_name ?? "", at: a.contract_signed_at!, png });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url; link.download = `Contract - ${a.vendors.company} - ${p.name} - signed.pdf`; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) { setMsg({ t: errText(e), err: true }); }
   }
 
   async function compile(e: React.FormEvent<HTMLFormElement>) {
@@ -194,9 +211,13 @@ export default function ProjectDetail() {
                         <h3>Documents</h3>
                         <ul className="docs">{v.vendor_documents.map((d) => (
                           <li key={d.id}><button className="link" onClick={() => openFile("vendor-docs", d.file_path)}>{d.name}</button>
-                            <span className="small mute"> · {d.kind.replace("_", " ")}{d.expires_on ? ` · expires ${fmtDate(d.expires_on)}` : ""}{d.kind === "utility_bill" ? (d.matches_ids ? " · matches IDs" : " · does not match IDs") : ""} · {d.status}</span></li>))}
+                            <span className="small mute"> · {d.kind.replace("_", " ")}{d.expires_on ? ` · expires ${fmtDate(d.expires_on)}` : ""}{d.kind === "utility_bill" ? (d.matches_ids ? " · matches IDs" : " · does not match IDs") : ""} · </span>
+                            <span className={`stamp ${d.status === "approved" ? "ok" : d.status === "rejected" ? "bad" : "warn"}`}>{d.status === "pending" ? "to review" : d.status}</span>
+                            {d.status === "rejected" && d.review_note && <div className="small bad-t">Reason: {d.review_note}</div>}
+                            {canV && <DocReview d={d} onDone={(t) => { setMsg({ t }); load(); }} onError={(t) => setMsg({ t, err: true })} />}</li>))}
                           {!v.vendor_documents.length && <li className="mute">Nothing uploaded yet.</li>}
                         </ul>
+                        <p className="small mute">Rejecting a document tells the contractor why and lets them upload a replacement. A profile waiting for review goes back to them.</p>
                         {v.status === "invited" && canV && (
                           <p className="small">Not signed up yet. <button className="link" onClick={() => resendInvite(a.id, v.email)}>Resend invite email</button></p>)}
                         {v.status === "submitted" && canV && (
@@ -212,7 +233,10 @@ export default function ProjectDetail() {
                         {a.contract_file_path
                           ? <p><button className="link" onClick={() => openFile("contracts", a.contract_file_path!)}>Initial contract documents</button></p>
                           : <p className="small mute">Upload the contract pack; the vendor sees it once approved.</p>}
-                        {canV && active && <label className="small">Upload contract pack<input type="file" accept=".pdf,.zip,.docx" onChange={(e) => e.target.files?.[0] && uploadContract(a, e.target.files[0])} /></label>}
+                        {a.contract_generated_at && <p className="small">Contract generated and sent {fmtDate(a.contract_generated_at)}.</p>}
+                        {a.contract_signed_at && a.contract_terms && <p><button className="link" onClick={() => signedCopy(a)}>Download signed contract</button></p>}
+                        {canV && active && !a.contract_signed_at && <ContractEditor p={p} a={a} onDone={(t) => { setMsg({ t }); load(); }} onError={(t) => setMsg({ t, err: true })} />}
+                        {canV && active && !a.contract_signed_at && <label className="small">Or upload your own contract pack<input type="file" accept=".pdf,.zip,.docx" onChange={(e) => e.target.files?.[0] && uploadContract(a, e.target.files[0])} /></label>}
                         {a.boq_amount != null && <p>BOQ {money(a.boq_amount, p.currency)} {a.boq_file_path && <button className="link" onClick={() => openFile("contracts", a.boq_file_path!)}>view file</button>}</p>}
                         {a.stage === "boq_review" && canV && (
                           <div className="row-btns">
@@ -227,6 +251,23 @@ export default function ProjectDetail() {
                             <button>Issue mobilization plan</button>
                           </form>)}
                         {a.mobilized_at && <p className="small">Mobilized {fmtDate(a.mobilized_at)}</p>}
+                      </div>
+                    </div>
+                    <div className="cols">
+                      <div>
+                        <h3>Team members</h3>
+                        <ul className="docs">{v.vendor_team_members.filter((m) => m.active).map((m) => (
+                          <li key={m.id}><b>{m.full_name}</b><span className="small mute">{m.job_title ? ` · ${m.job_title}` : ""} · {m.email}{m.phone ? ` · ${m.phone}` : ""} · {m.user_id ? "signed in" : "not signed in yet"}</span>
+                            {canV && <> <button className="link small" onClick={() => {
+                              if (window.confirm(`Remove ${m.full_name} from ${v.company}'s team? They will no longer be able to check in.`))
+                                run(`${m.full_name} removed from the team.`, () => supabase.rpc("remove_team_member", { member: m.id }));
+                            }}>Remove</button></>}</li>))}
+                          {!v.vendor_team_members.some((m) => m.active) && <li className="mute small">No team members yet. The contractor adds them from their portal.</li>}
+                        </ul>
+                      </div>
+                      <div>
+                        {canV && <RemoveVendor company={v.company} projectName={p.name}
+                          onRemove={(reason) => run(`${v.company} removed from ${p.name}.`, () => supabase.rpc("remove_vendor_from_project", { assignment: a.id, p_reason: reason }))} />}
                       </div>
                     </div>
                   </td></tr>)}
@@ -248,7 +289,7 @@ export default function ProjectDetail() {
         <thead><tr><th>Vendor</th><th>Check-in</th><th>Check-out</th><th>Location</th><th>Delivery log</th><th>Photos</th></tr></thead>
         <tbody>{visits.map((v) => (
           <tr key={v.id}>
-            <td><b>{v.vendors.company}</b></td>
+            <td><b>{v.vendors.company}</b>{v.vendor_team_members && <div className="small mute">{v.vendor_team_members.full_name} (team)</div>}</td>
             <td className="nowrap">{fmtTime(v.check_in_at)}</td>
             <td className="nowrap">{v.check_out_at ? fmtTime(v.check_out_at) : <span className="stamp ok">On site</span>}{v.auto_closed && <div className="small warn-t">Auto-closed</div>}</td>
             <td className="small">{v.check_in_lat != null ? `${v.check_in_lat.toFixed(4)}, ${v.check_in_lng!.toFixed(4)}` : "—"}</td>
@@ -413,4 +454,84 @@ function ReportCard({ r, p, canPay, canIssue, onPay, onBalancePaid, onIssue, onO
         </div>)}
     </div>
   );
+}
+
+function DocReview({ d, onDone, onError }: { d: Doc; onDone: (t: string) => void; onError: (t: string) => void }) {
+  const [rejecting, setRejecting] = useState(false);
+  const [busy, setBusy] = useState(false);
+  async function review(approve: boolean, note?: string) {
+    setBusy(true);
+    const { error } = await supabase.rpc("review_document", { doc: d.id, approve, note: note ?? null });
+    setBusy(false);
+    if (error) onError(errText(error)); else { setRejecting(false); onDone(approve ? `${d.name} approved.` : `${d.name} rejected. The contractor has been told why.`); }
+  }
+  if (rejecting) return (
+    <form className="inline-form" onSubmit={(e) => { e.preventDefault(); review(false, String(new FormData(e.currentTarget).get("note") || "")); }}>
+      <input name="note" required placeholder="Why? e.g. photo is blurry, ID has expired" autoFocus />
+      <button className="danger small" disabled={busy}>Reject</button>
+      <button type="button" className="ghost small" onClick={() => setRejecting(false)}>Cancel</button>
+    </form>);
+  return (
+    <span className="row-btns">
+      {d.status !== "approved" && <button className="ghost small" disabled={busy} onClick={() => review(true)}>Approve</button>}
+      {d.status !== "rejected" && <button className="ghost small danger" disabled={busy} onClick={() => setRejecting(true)}>Reject</button>}
+    </span>);
+}
+
+// Generates the contractor agreement from a template, lets the Admin edit it, builds the PDF and
+// assigns it to the contractor, who reads and signs it on the website before mobilization.
+function ContractEditor({ p, a, onDone, onError }: { p: Project; a: Assignment; onDone: (t: string) => void; onError: (t: string) => void }) {
+  const [terms, setTerms] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const info = { project: p, company: a.vendors.company, trade: TRADES[a.vendors.trade] ?? a.vendors.trade, boq_amount: a.boq_amount };
+  async function preview() {
+    try {
+      const url = URL.createObjectURL(await buildContractPdf(info, terms!));
+      window.open(url, "_blank", "noopener");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (e) { onError(errText(e)); }
+  }
+  async function assign() {
+    setBusy(true);
+    try {
+      const blob = await buildContractPdf(info, terms!);
+      const path = `${p.id}/${a.id}/contract-${Date.now()}.pdf`;
+      const up = await supabase.storage.from("contracts").upload(path, blob, { contentType: "application/pdf" });
+      if (up.error) throw up.error;
+      const { error } = await supabase.rpc("assign_contract", { assignment: a.id, p_terms: terms, p_pdf_path: path });
+      if (error) throw error;
+      setTerms(null);
+      onDone(`Contract sent to ${a.vendors.company}. They'll sign it on the website${a.stage === "contract_to_sign" ? "" : " once their BOQ is approved"}.`);
+    } catch (e) { onError(errText(e)); }
+    setBusy(false);
+  }
+  if (terms === null) return (
+    <p><button className="ghost small" onClick={() => setTerms(a.contract_terms ?? contractTemplate(info))}>
+      {a.contract_terms ? "Edit and resend contract" : "Generate contract"}</button></p>);
+  return (
+    <div className="stack-form">
+      <label>Contract terms (edit anything before sending)<textarea rows={14} value={terms} onChange={(e) => setTerms(e.target.value)} /></label>
+      {a.boq_amount == null && <p className="small warn-t">No approved BOQ yet, so the price says "the amount in the BOQ approved by Gohit 360". Generate after approving the BOQ to put the amount in.</p>}
+      <div className="row-btns">
+        <button disabled={busy || !terms.trim()} onClick={assign}>{busy ? "Sending…" : "Assign to contractor for signing"}</button>
+        <button type="button" className="ghost" onClick={preview}>Preview PDF</button>
+        <button type="button" className="ghost" onClick={() => setTerms(contractTemplate(info))}>Reset to template</button>
+        <button type="button" className="ghost" onClick={() => setTerms(null)}>Cancel</button>
+      </div>
+    </div>);
+}
+
+function RemoveVendor({ company, projectName, onRemove }: { company: string; projectName: string; onRemove: (reason: string) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!open) return <p><button className="ghost small danger" onClick={() => setOpen(true)}>Remove from project</button></p>;
+  return (
+    <form className="stack-form" onSubmit={(e) => {
+      e.preventDefault();
+      const reason = String(new FormData(e.currentTarget).get("reason") || "").trim();
+      if (window.confirm(`Remove ${company} from ${projectName}?`)) onRemove(reason);
+    }}>
+      <p className="small">Removing takes {company} and their team off this project and checks out anyone still on site. Their site visits, weekly reports and payments stay on record. They are told the reason.</p>
+      <label>Reason<textarea name="reason" required /></label>
+      <div className="row-btns"><button className="danger">Remove {company}</button><button type="button" className="ghost" onClick={() => setOpen(false)}>Cancel</button></div>
+    </form>);
 }

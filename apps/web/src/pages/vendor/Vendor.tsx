@@ -2,19 +2,23 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import SignaturePad, { type SignaturePadHandle } from "../../components/SignaturePad";
 import { useAuth } from "../../lib/auth";
-import { daysUntil, errText, fmtDate, money, safeName, signedUrl, supabase } from "../../lib/supabase";
+import { buildContractPdf } from "../../lib/contractPdf";
+import { daysUntil, errText, fmtDate, money, safeName, signedUrl, supabase, TRADES } from "../../lib/supabase";
 
 // Contractor (vendor) portal: the same steps as the phone app, in any phone or computer browser.
 
 type Stage = "boq_due" | "boq_review" | "contract_to_sign" | "awaiting_mobilization" | "mobilized";
-type Doc = { id: string; kind: "certification" | "government_id" | "utility_bill"; name: string; expires_on: string | null; status: string; matches_ids: boolean | null };
+type Doc = { id: string; kind: "certification" | "government_id" | "utility_bill"; name: string; expires_on: string | null; status: string; matches_ids: boolean | null; review_note: string | null };
 type Vendor = { id: string; company: string; trade: string; email: string; status: "invited" | "submitted" | "approved" | "rejected"; review_note: string | null };
 type Assignment = {
   id: string; project_id: string; stage: Stage; contract_file_path: string | null; boq_amount: number | null;
   review_note: string | null; contract_signed_at: string | null; mobilization_plan: string | null;
-  projects: { id: string; name: string; address: string; value: number; currency: string; timezone: string; status: string };
+  contract_terms: string | null; signer_name: string | null; signature_path: string | null;
+  projects: { id: string; name: string; address: string; value: number; currency: string; timezone: string; status: string; client_name: string; work_order_ref: string | null };
 };
-type State = { loading: boolean; vendor: Vendor | null; docs: Doc[]; assignments: Assignment[]; phone: string | null; openVisitProject: string | null; reload: () => Promise<void> };
+// A team member (crew) of a contractor: can only check in and out on site.
+type Crew = { member_id: string; vendor_id: string; full_name: string; company: string; projects: { id: string; name: string; address: string }[] };
+type State = { loading: boolean; vendor: Vendor | null; crew: Crew | null; docs: Doc[]; assignments: Assignment[]; phone: string | null; openVisitProject: string | null; reload: () => Promise<void> };
 
 const HIGH_VALUE = 900000;
 const STAGE: Record<Stage, [string, string]> = {
@@ -32,7 +36,7 @@ const useVendor = () => useContext(Ctx);
 
 export function VendorProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth();
-  const [st, setSt] = useState<Omit<State, "reload">>({ loading: true, vendor: null, docs: [], assignments: [], phone: null, openVisitProject: null });
+  const [st, setSt] = useState<Omit<State, "reload">>({ loading: true, vendor: null, crew: null, docs: [], assignments: [], phone: null, openVisitProject: null });
 
   const reload = useCallback(async () => {
     if (!session) return;
@@ -42,29 +46,40 @@ export function VendorProvider({ children }: { children: ReactNode }) {
       supabase.from("profiles").select("phone").eq("id", uid).single(),
     ]);
     const vendor = (v.data as Vendor) ?? null;
-    let docs: Doc[] = [], assignments: Assignment[] = [], open: string | null = null;
+    let docs: Doc[] = [], assignments: Assignment[] = [], open: string | null = null, crew: Crew | null = null;
+    if (!vendor) {
+      const { data: rows } = await supabase.rpc("my_crew_info");
+      const list = (rows ?? []) as { member_id: string; vendor_id: string; full_name: string; company: string; project_id: string | null; project_name: string | null; project_address: string | null }[];
+      if (list.length) {
+        crew = { member_id: list[0].member_id, vendor_id: list[0].vendor_id, full_name: list[0].full_name, company: list[0].company,
+          projects: list.filter((r) => r.project_id).map((r) => ({ id: r.project_id!, name: r.project_name!, address: r.project_address ?? "" })) };
+        const o = await supabase.from("site_visits").select("project_id").eq("team_member_id", crew.member_id).is("check_out_at", null).maybeSingle();
+        open = o.data?.project_id ?? null;
+      }
+    }
     if (vendor) {
       const [d, a, o] = await Promise.all([
-        supabase.from("vendor_documents").select("id,kind,name,expires_on,status,matches_ids").eq("vendor_id", vendor.id).order("created_at"),
+        supabase.from("vendor_documents").select("id,kind,name,expires_on,status,matches_ids,review_note").eq("vendor_id", vendor.id).order("created_at"),
         supabase.from("project_vendors")
-          .select("id,project_id,stage,contract_file_path,boq_amount,review_note,contract_signed_at,mobilization_plan,projects(id,name,address,value,currency,timezone,status)")
+          .select("id,project_id,stage,contract_file_path,boq_amount,review_note,contract_signed_at,mobilization_plan,contract_terms,signer_name,signature_path,projects(id,name,address,value,currency,timezone,status,client_name,work_order_ref)")
           .eq("vendor_id", vendor.id),
-        supabase.from("site_visits").select("project_id").eq("vendor_id", vendor.id).is("check_out_at", null).maybeSingle(),
+        supabase.from("site_visits").select("project_id").eq("vendor_id", vendor.id).is("team_member_id", null).is("check_out_at", null).maybeSingle(),
       ]);
       docs = (d.data ?? []) as Doc[];
       assignments = ((a.data ?? []) as unknown as Assignment[]).filter((x) => x.projects?.status === "active");
       open = o.data?.project_id ?? null;
     }
-    setSt({ loading: false, vendor, docs, assignments, phone: p.data?.phone ?? null, openVisitProject: open });
+    setSt({ loading: false, vendor, crew, docs, assignments, phone: p.data?.phone ?? null, openVisitProject: open });
   }, [session]);
   useEffect(() => { reload(); }, [reload]);
 
   return <Ctx.Provider value={{ ...st, reload }}>{children}</Ctx.Provider>;
 }
 
-function Gate({ children }: { children: ReactNode }) {
+function Gate({ children, crewOk }: { children: ReactNode; crewOk?: boolean }) {
   const v = useVendor();
   if (v.loading) return <p className="mute">Loading…</p>;
+  if (v.crew && !v.vendor) return crewOk ? <>{children}</> : <CrewHome />;
   if (!v.vendor) return <div className="narrow"><h1>No contractor invitation found</h1>
     <p>Ask your Gohit 360 admin to invite this email address, then sign in again.</p></div>;
   return <>{children}</>;
@@ -83,12 +98,14 @@ function Dashboard() {
   const vendor = v.vendor!;
   const expired = v.docs.filter((d) => d.status === "approved" && d.expires_on && daysUntil(d.expires_on) < 0);
   const soon = v.docs.filter((d) => d.status === "approved" && d.expires_on && daysUntil(d.expires_on) >= 0 && daysUntil(d.expires_on) <= 30);
+  const rejected = v.docs.filter((d) => d.status === "rejected");
   return (
     <div className="narrow vendor">
       <h1>{vendor.company}</h1>
       {vendor.status === "submitted" && <div className="flash">Your profile is with Gohit 360 for approval. Contract documents unlock once you're approved.</div>}
       {expired.map((d) => <div key={d.id} className="flash err">{d.name} expired {fmtDate(d.expires_on)}. Upload a valid replacement in My documents. Site check-in is blocked until it's approved.</div>)}
       {soon.map((d) => <div key={d.id} className="flash">{d.name} expires in {daysUntil(d.expires_on!)} days. Upload the renewal in My documents.</div>)}
+      {rejected.map((d) => <div key={d.id} className="flash err">{d.name} was rejected{d.review_note ? `: ${d.review_note}` : ""}. <Link to="/vendor/documents">Upload a replacement</Link>.</div>)}
       {v.openVisitProject && <div className="panel"><b className="ok-t">You are checked in on site.</b>
         <p className="small">When you leave, scan the QR sign at the entrance again with your phone camera to check out.</p></div>}
 
@@ -105,17 +122,110 @@ function Dashboard() {
       {v.assignments.some((a) => a.stage === "mobilized") && !v.openVisitProject &&
         <p className="small mute">To check in on site, scan the QR sign at the entrance with your phone camera.</p>}
       <p><Link to="/vendor/documents">My documents</Link></p>
+      <TeamPanel />
     </div>
   );
 }
 
+// ---------- Team (crew) ----------
+type Member = { id: string; full_name: string; email: string; phone: string | null; job_title: string | null; user_id: string | null; active: boolean };
+
+function TeamPanel() {
+  const v = useVendor();
+  const [team, setTeam] = useState<Member[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
+  const load = useCallback(async () => {
+    if (!v.vendor) return;
+    const { data } = await supabase.from("vendor_team_members").select("id,full_name,email,phone,job_title,user_id,active")
+      .eq("vendor_id", v.vendor.id).eq("active", true).order("created_at");
+    setTeam((data ?? []) as Member[]);
+  }, [v.vendor]);
+  useEffect(() => { load(); }, [load]);
+
+  async function add(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const form = e.currentTarget, f = new FormData(form), email = String(f.get("email")).trim();
+    setBusy(true); setMsg(null);
+    const { data, error } = await supabase.rpc("add_team_member", {
+      p_name: String(f.get("name")), p_email: email, p_phone: String(f.get("phone") || "") || null, p_job_title: String(f.get("job") || "") || null,
+    });
+    if (error) { setBusy(false); return setMsg({ t: errText(error), err: true }); }
+    const sent = await supabase.functions.invoke("send-invite", { body: { team_member_id: data } });
+    setBusy(false); form.reset(); load();
+    setMsg({ t: sent.error ? `Added. Ask them to sign in at ${window.location.origin} with ${email}.` : `Added. We emailed ${email} how to sign in.` });
+  }
+  async function remove(m: Member) {
+    if (!window.confirm(`Remove ${m.full_name} from your team? They will no longer be able to check in on site.`)) return;
+    const { error } = await supabase.rpc("remove_team_member", { member: m.id });
+    if (error) setMsg({ t: errText(error), err: true }); else { setMsg({ t: `${m.full_name} removed.` }); load(); }
+  }
+
+  return (
+    <div className="panel stack-form">
+      <h3>My team</h3>
+      <p className="small mute">Add the people who work on site for you. Each person signs in on this website with their own email and can check in and out with the site QR sign on projects where you're mobilized. They can't see your documents, BOQ or contract.</p>
+      {msg && <div className={`flash ${msg.err ? "err" : ""}`}>{msg.t}</div>}
+      {team.length > 0 && <ul className="docs">{team.map((m) => (
+        <li key={m.id}><b>{m.full_name}</b><span className="small mute">{m.job_title ? ` · ${m.job_title}` : ""} · {m.email}{m.phone ? ` · ${m.phone}` : ""} · {m.user_id ? "signed in" : "not signed in yet"}</span>
+          {" "}<button className="link small" onClick={() => remove(m)}>Remove</button></li>))}</ul>}
+      <form className="stack-form" onSubmit={add}>
+        <label>Full name<input name="name" required autoComplete="off" /></label>
+        <label>Their own email<input name="email" type="email" required autoComplete="off" /></label>
+        <label>Mobile number (optional, with country code)<input name="phone" type="tel" placeholder="+234 803 555 0142" /></label>
+        <label>Job title (optional)<input name="job" placeholder="Foreman, electrician, driver…" /></label>
+        <button disabled={busy}>{busy ? "Adding…" : "Add team member"}</button>
+      </form>
+    </div>);
+}
+
+function CrewHome() {
+  const v = useVendor();
+  const c = v.crew!;
+  return (
+    <div className="narrow vendor">
+      <h1>{c.full_name}</h1>
+      <p className="mute">Team member of {c.company}</p>
+      {v.openVisitProject ? <div className="panel"><b className="ok-t">You are checked in on site.</b>
+        <p className="small">When you leave, scan the QR sign at the entrance again with your phone camera to check out.</p></div>
+        : <div className="panel"><p className="small">When you arrive on site, scan the QR sign at the entrance with your phone camera. Scan it again when you leave.</p></div>}
+      <h2>Sites you can check in at</h2>
+      {c.projects.map((p) => <div key={p.id} className="panel"><b>{p.name}</b><div className="small mute">{p.address}</div></div>)}
+      {!c.projects.length && <p className="mute">None yet. You can check in once {c.company} is mobilized on a project.</p>}
+    </div>);
+}
+
 // ---------- Onboarding ----------
-function Step({ n, title, done, summary, children }: { n: number; title: string; done: boolean; summary?: string; children?: ReactNode }) {
+function Step({ n, title, done, summary, children, after }: { n: number; title: string; done: boolean; summary?: string; children?: ReactNode; after?: ReactNode }) {
   return (
     <div className={`panel step ${done ? "done" : ""}`}>
       <div className="titlebar"><h3>{n}. {title}</h3>{done && <span className="stamp ok">Done</span>}</div>
+      {after}
       {done ? (summary ? <p className="small mute">{summary}</p> : null) : children}
     </div>);
+}
+
+// Uploaded files of one kind, with the review result. Files waiting for review or rejected can be removed.
+function DocList({ docs, onChange }: { docs: Doc[]; onChange: () => void }) {
+  const [err, setErr] = useState<string | null>(null);
+  async function remove(d: Doc) {
+    if (!window.confirm(`Remove ${d.name}?`)) return;
+    const { error } = await supabase.from("vendor_documents").delete().eq("id", d.id);
+    if (error) setErr(errText(error)); else onChange();
+  }
+  if (!docs.length) return null;
+  return (
+    <ul className="docs">
+      {docs.map((d) => (
+        <li key={d.id}>
+          <b>{d.name}</b>
+          <span className="small mute">{d.expires_on ? ` · expires ${fmtDate(d.expires_on)}` : ""} · </span>
+          <span className={`stamp ${d.status === "approved" ? "ok" : d.status === "rejected" ? "bad" : "muted"}`}>{d.status === "pending" ? "waiting for review" : d.status}</span>
+          {d.status === "rejected" && d.review_note && <div className="small bad-t">Reason: {d.review_note}. Upload a replacement.</div>}
+          {d.status !== "approved" && <> <button className="link small" onClick={() => remove(d)}>Remove</button></>}
+        </li>))}
+      {err && <li className="error">{err}</li>}
+    </ul>);
 }
 
 function Onboarding() {
@@ -131,6 +241,10 @@ function Onboarding() {
   const needsBill = v.assignments.some((a) => a.projects.value >= HIGH_VALUE);
   const bill = v.docs.some((d) => d.kind === "utility_bill" && d.status !== "rejected" && d.matches_ids);
   const steps = [!!v.phone, true, certs.length > 0, ids.length >= 2, !needsBill || bill];
+  const ofKind = (k: Doc["kind"]) => v.docs.filter((d) => d.kind === k);
+  const [replace, setReplace] = useState<Record<string, boolean>>({});
+  const replaceLink = (k: string) => <p className="small"><button className="link small" onClick={() => setReplace((r) => ({ ...r, [k]: !r[k] }))}>
+    {replace[k] ? "Cancel" : "Uploaded the wrong file? Upload a different one"}</button></p>;
 
   async function savePhone(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setMsg(null);
@@ -158,21 +272,26 @@ function Onboarding() {
         </form>
       </Step>
       <Step n={2} title="Email" done summary={`${session?.user.email} confirmed when you signed in`} />
-      <Step n={3} title="Trade certification" done={certs.length > 0} summary={certs.map((d) => d.name).join(", ")}>
-        <DocUpload vendorId={vendor.id} kind="certification" defaultName={CERT_NAME[vendor.trade]} onDone={v.reload} />
+      <Step n={3} title="Trade certification" done={certs.length > 0 && !replace.certification}
+        after={<><DocList docs={ofKind("certification")} onChange={v.reload} />{certs.length > 0 && replaceLink("certification")}</>}>
+        <DocUpload vendorId={vendor.id} kind="certification" defaultName={CERT_NAME[vendor.trade]} onDone={() => { setReplace({}); v.reload(); }} />
       </Step>
-      <Step n={4} title="Two government IDs" done={ids.length >= 2} summary={ids.map((d) => d.name).join(", ")}>
+      <Step n={4} title="Two government IDs" done={ids.length >= 2 && !replace.government_id}
+        after={<><DocList docs={ofKind("government_id")} onChange={v.reload} />{ids.length >= 2 && replaceLink("government_id")}</>}>
         <p className="small">{ids.length} of 2 uploaded</p>
-        <DocUpload key={ids.length} vendorId={vendor.id} kind="government_id" onDone={v.reload} />
+        <DocUpload key={ids.length} vendorId={vendor.id} kind="government_id" onDone={() => { setReplace({}); v.reload(); }} />
       </Step>
       {needsBill && (
-        <Step n={5} title="Utility bill" done={bill} summary="Uploaded">
+        <Step n={5} title="Utility bill" done={bill && !replace.utility_bill}
+          after={<><DocList docs={ofKind("utility_bill")} onChange={v.reload} />{bill && replaceLink("utility_bill")}</>}>
           <p className="small">Needed for larger projects. It must show the same name and address as your IDs.</p>
-          <DocUpload vendorId={vendor.id} kind="utility_bill" onDone={v.reload} />
+          <DocUpload vendorId={vendor.id} kind="utility_bill" onDone={() => { setReplace({}); v.reload(); }} />
         </Step>)}
 
       <button className="big-btn" onClick={submit} disabled={busy || !steps.every(Boolean)}>Submit for approval</button>
       {msg && <p className="error">{msg}</p>}
+      <p className="small mute">Optional: add your team now or any time later, so they can check in on site.</p>
+      <TeamPanel />
     </div>
   );
 }
@@ -237,18 +356,27 @@ function DocUpload({ vendorId, kind, defaultName, onDone }: { vendorId: string; 
 export function VendorDocuments() {
   const v = useVendor();
   const [kind, setKind] = useState<Doc["kind"]>("certification");
+  const [err, setErr] = useState<string | null>(null);
+  async function removeDoc(d: Doc) {
+    if (!window.confirm(`Remove ${d.name}?`)) return;
+    const { error } = await supabase.from("vendor_documents").delete().eq("id", d.id);
+    if (error) setErr(errText(error)); else v.reload();
+  }
   return (
     <Gate>{v.vendor && (
       <div className="narrow vendor">
         <p><Link to="/vendor">← Back</Link></p>
         <h1>My documents</h1>
+        {err && <div className="flash err">{err}</div>}
         {v.docs.map((d) => {
           const n = d.expires_on ? daysUntil(d.expires_on) : null;
           return (
             <div key={d.id} className="panel">
               <b>{d.name}</b>
-              <div className="small mute">{d.kind.replace("_", " ")} · {d.expires_on ? `expires ${fmtDate(d.expires_on)}` : "no expiry"} · {d.status}</div>
-              {n !== null && <span className={`stamp ${n < 0 ? "bad" : n <= 30 ? "warn" : "ok"}`}>{n < 0 ? "Expired" : n <= 30 ? `${n} days left` : "Valid"}</span>}
+              <div className="small mute">{d.kind.replace("_", " ")} · {d.expires_on ? `expires ${fmtDate(d.expires_on)}` : "no expiry"} · {d.status === "pending" ? "waiting for review" : d.status}</div>
+              {d.status === "rejected" ? <><span className="stamp bad">Rejected</span>{d.review_note && <div className="small bad-t">Reason: {d.review_note}. Upload a replacement below.</div>}</>
+                : n !== null && <span className={`stamp ${n < 0 ? "bad" : n <= 30 ? "warn" : "ok"}`}>{n < 0 ? "Expired" : n <= 30 ? `${n} days left` : "Valid"}</span>}
+              {d.status !== "approved" && <div><button className="link small" onClick={() => removeDoc(d)}>Remove</button></div>}
             </div>);
         })}
         {!v.docs.length && <p className="mute">Nothing uploaded yet.</p>}
@@ -285,6 +413,20 @@ export function VendorProject() {
   async function openContract() {
     const u = await signedUrl("contracts", a!.contract_file_path!);
     if (u) window.open(u, "_blank", "noopener"); else setMsg({ t: "Could not open the contract documents", err: true });
+  }
+  async function signedCopy() {
+    setBusy(true); setMsg(null);
+    try {
+      let png: ArrayBuffer | null = null;
+      if (a!.signature_path) { const d = await supabase.storage.from("signatures").download(a!.signature_path); png = d.data ? await d.data.arrayBuffer() : null; }
+      const blob = await buildContractPdf({ project: p, company: v.vendor!.company, trade: TRADES[v.vendor!.trade] ?? v.vendor!.trade, boq_amount: a!.boq_amount },
+        a!.contract_terms!, { name: a!.signer_name ?? "", at: a!.contract_signed_at!, png });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url; link.download = `Contract - ${p.name} - signed.pdf`; link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (e) { setMsg({ t: errText(e), err: true }); }
+    setBusy(false);
   }
   const submitBoq = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -338,8 +480,12 @@ export function VendorProject() {
       {msg && <div className={`flash ${msg.err ? "err" : ""}`}>{msg.t}</div>}
       {!approved && <div className="flash">Contract documents unlock after Gohit 360 approves your profile.</div>}
 
-      {approved && <div className="panel"><h3>Contract documents</h3>
-        {a.contract_file_path ? <button className="ghost" onClick={openContract}>Open contract documents</button> : <p className="small mute">Gohit 360 hasn't uploaded them yet.</p>}
+      {approved && <div className="panel"><h3>Contract</h3>
+        {a.contract_terms && <div className="contract-terms pre">{a.contract_terms}</div>}
+        {a.contract_file_path
+          ? <div className="row-btns"><button className="ghost" onClick={openContract}>Open contract (PDF)</button>
+              {a.contract_signed_at && a.contract_terms && <button className="ghost" disabled={busy} onClick={signedCopy}>Download signed copy</button>}</div>
+          : <p className="small mute">Gohit 360 hasn't sent your contract yet. You'll get an email when it's ready.</p>}
       </div>}
 
       {approved && a.stage === "boq_due" && (
@@ -352,10 +498,11 @@ export function VendorProject() {
         </form>)}
       {a.stage === "boq_review" && <div className="flash">Your BOQ of {money(a.boq_amount ?? 0, p.currency)} is with Gohit 360 for approval.</div>}
 
-      {a.stage === "contract_to_sign" && (
+      {a.stage === "contract_to_sign" && !a.contract_file_path && <div className="flash">BOQ approved. Gohit 360 is preparing your contract; you can sign it here once it arrives.</div>}
+      {a.stage === "contract_to_sign" && a.contract_file_path && (
         <form className="panel stack-form" onSubmit={signContract}>
           <h3>Sign contract</h3>
-          <p className="small">BOQ approved: {money(a.boq_amount ?? 0, p.currency)}. Read the contract documents above, then sign.</p>
+          <p className="small">BOQ approved: {money(a.boq_amount ?? 0, p.currency)}. Read the contract above, then sign. By signing you accept its terms.</p>
           <label>Full name<input name="signer" required autoComplete="name" /></label>
           <div><span className="small">Signature (draw with your finger or mouse)</span><SignaturePad ref={pad} /></div>
           <div className="row-btns"><button type="button" className="ghost" onClick={() => pad.current?.clear()}>Clear</button><button disabled={busy}>Sign contract</button></div>
@@ -403,6 +550,7 @@ export function VendorScan() {
   if (v.loading) return <p className="mute">Loading…</p>;
   if (!/^[0-9a-f-]{36}$/i.test(token)) return <div className="narrow"><p>This QR link is incomplete. Scan the site sign again.</p></div>;
   const checkingOut = !!v.openVisitProject;
+  const companyId = v.vendor?.id ?? v.crew?.vendor_id;
 
   async function checkIn() {
     setBusy(true); setMsg(null);
@@ -425,7 +573,7 @@ export function VendorScan() {
     const log = String(new FormData(e.currentTarget).get("log")).trim();
     setBusy(true); setMsg(null);
     try {
-      const pid = v.openVisitProject!, vid = v.vendor!.id, paths: string[] = [];
+      const pid = v.openVisitProject!, vid = companyId!, paths: string[] = [];
       for (const [i, b] of photos.entries()) {
         const path = `${pid}/${vid}/${Date.now()}-${i}.jpg`;
         const up = await supabase.storage.from("site-photos").upload(path, b, { contentType: "image/jpeg" });
@@ -443,7 +591,7 @@ export function VendorScan() {
   }
 
   return (
-    <Gate>
+    <Gate crewOk>
       <div className="narrow vendor">
         {msg && <div className={`flash ${msg.err ? "err" : ""}`}>{msg.t}</div>}
         {!checkingOut ? (

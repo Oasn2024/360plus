@@ -16,7 +16,7 @@ async function tabLock<R>(_name: string, _timeout: number, fn: () => Promise<R>)
 
 export const supabase = createClient(url ?? "http://localhost", key ?? "missing", { auth: { lock: tabLock } });
 
-export type Role = "admin" | "vendor" | "client";
+export type Role = "admin" | "vendor" | "client" | "staff";
 export type Perms = { projects: boolean; vendors: boolean; reports: boolean; payments: boolean };
 export type Profile = {
   id: string; role: Role; full_name: string | null; email: string | null;

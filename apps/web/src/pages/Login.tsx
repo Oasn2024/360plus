@@ -18,6 +18,8 @@ export default function Login() {
   const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [staffMode, setStaffMode] = useState(false);
+  const [staffCode, setStaffCode] = useState("");
 
   // A sign-in link that was already used or has expired comes back with the error in the address.
   useEffect(() => {
@@ -49,6 +51,34 @@ export default function Login() {
     if (error) setMsg(friendly(error));
   }
 
+  // Gohit staff sign in with the personal code an Admin gave them; no email is involved.
+  async function staffSignIn(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setMsg(null);
+    try {
+      const { data, error } = await supabase.functions.invoke("staff-login", { body: { code: staffCode.trim() } });
+      if (error) throw error;
+      if (data?.error || !data?.token_hash) throw new Error(data?.error ?? "Sign-in failed. Try again.");
+      const { error: vErr } = await supabase.auth.verifyOtp({ token_hash: data.token_hash, type: "magiclink" });
+      if (vErr) throw vErr;
+    } catch (err) { setMsg(errText(err)); }
+    setBusy(false);
+  }
+
+  if (staffMode) return (
+    <div className="login">
+      <div className="brand big">360<span>+</span></div>
+      <p className="mute">Gohit staff sign-in</p>
+      <form onSubmit={staffSignIn} className="panel stack-form">
+        <label>Staff access code<input required value={staffCode} onChange={(e) => setStaffCode(e.target.value.toUpperCase())}
+          placeholder="GH-XXXX-XXXX-XXXX" autoComplete="off" autoCapitalize="characters" spellCheck={false} autoFocus /></label>
+        <button disabled={busy || staffCode.replace(/[^0-9a-z]/gi, "").length < 12}>{busy ? "Checking…" : "Sign in"}</button>
+        <p className="small mute">Use the personal code your Gohit 360 admin gave you. Keep it private: anyone with it can submit reports in your name.</p>
+        <button type="button" className="ghost" onClick={() => { setStaffMode(false); setMsg(null); }}>Contractors and clients: sign in with email</button>
+      </form>
+      {msg && <p className="error">{msg}</p>}
+    </div>
+  );
+
   return (
     <div className="login">
       <div className="brand big">360<span>+</span></div>
@@ -68,6 +98,7 @@ export default function Login() {
         </form>
       )}
       {msg && <p className="error">{msg}</p>}
+      <p className="small"><button type="button" className="link" onClick={() => { setStaffMode(true); setMsg(null); }}>Gohit staff? Sign in with your staff code</button></p>
     </div>
   );
 }

@@ -85,6 +85,18 @@ select public.review_boq((select id from public.project_vendors), true);
 reset role;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
 select pg_temp.expect_error($q$select public.check_in((select qr_token from public.projects limit 1), 6.4413, 3.4722)$q$, 'permission denied');
+select pg_temp.expect_error($q$select public.sign_contract((select id from public.project_vendors), 'Musa Bello', 'x/sig.png')$q$, 'not sent your contract');
+select pg_temp.expect_error($q$select public.assign_contract((select id from public.project_vendors), 'Terms', 'a/b/c.pdf')$q$, 'No permission');
+reset role;
+-- admin generates and assigns the contract
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select pg_temp.expect_error($q$select public.assign_contract((select id from public.project_vendors), 'Terms', 'wrong/path.pdf')$q$, 'Upload the contract file');
+select public.assign_contract((select id from public.project_vendors), 'Scope: electrical works. Price: USD 180,000.',
+  '10000000-0000-0000-0000-000000000001/' || (select id from public.project_vendors) || '/contract.pdf');
+reset role;
+select 'contract assigned notice: ' || count(*) from public.notifications where kind = 'contract_assigned';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select 'vendor reads terms: ' || contract_terms from public.project_vendors;
 select public.sign_contract((select id from public.project_vendors), 'Musa Bello', '00000000-0000-0000-0000-000000000003/sig.png');
 reset role;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
@@ -153,6 +165,87 @@ select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
 select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.4414, 3.4723)', 'expired');
 reset role;
 update public.vendor_documents set expires_on = current_date + 200 where name = 'Electrical licence';
+
+-- an expired document with a valid approved replacement no longer blocks check-in
+update public.vendor_documents set expires_on = current_date - 1 where name = 'Electrical licence';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+insert into public.vendor_documents (vendor_id, kind, name, file_path, expires_on)
+values (public.my_vendor_id(), 'certification', 'Electrical licence 2027', 'x/cert2.pdf', current_date + 365);
+select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.4414, 3.4723)', 'expired');
+reset role;
+select 'admins told about renewal: ' || count(*) from public.notifications where kind = 'doc_uploaded';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select pg_temp.expect_error($q$select public.review_document((select id from public.vendor_documents where name = 'Electrical licence 2027'), true)$q$, 'No permission');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select pg_temp.expect_error($q$select public.review_document((select id from public.vendor_documents where name = 'Electrical licence 2027'), false, ' ')$q$, 'Give a reason');
+select public.review_document((select id from public.vendor_documents where name = 'Electrical licence 2027'), false, 'Photo is blurry');
+reset role;
+select 'vendor told of rejection: ' || count(*) from public.notifications where kind = 'doc_rejected' and user_id = '00000000-0000-0000-0000-000000000003';
+select 'vendor still approved: ' || status from public.vendors;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select 'vendor sees reason: ' || review_note from public.vendor_documents where name = 'Electrical licence 2027';
+delete from public.vendor_documents where name = 'Electrical licence 2027';
+select 'rejected file removed: ' || not exists (select 1 from public.vendor_documents where name = 'Electrical licence 2027');
+delete from public.vendor_documents where name = 'NIN';
+select 'approved file kept: ' || exists (select 1 from public.vendor_documents where name = 'NIN');
+insert into public.vendor_documents (vendor_id, kind, name, file_path, expires_on)
+values (public.my_vendor_id(), 'certification', 'Electrical licence 2027b', 'x/cert3.pdf', current_date + 365);
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.review_document((select id from public.vendor_documents where name = 'Electrical licence 2027b'), true);
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select 'check-in with replacement: ' || (public.check_in((select qr_token from qr), 6.4414, 3.4723) is not null);
+select 'checked out: ' || (public.check_out((select qr_token from qr), 6.4414, 3.4723, 'Panels', '{}') is not null);
+
+-- contractor adds a team member, who signs up and checks in alongside the contractor
+select pg_temp.expect_error($q$select public.add_team_member('Ade', 'not-an-email')$q$, 'valid email');
+select pg_temp.expect_error($q$select public.add_team_member('Ade', 'ops@voltline.example')$q$, 'contractor company account');
+select pg_temp.expect_error($q$select public.add_team_member('Ade', 'tola@gohit360.example')$q$, 'cannot join');
+select pg_temp.expect_error($q$select public.add_team_member('Ade', 'ade@voltline.example', '0803')$q$, 'country code');
+select 'member ' || (public.add_team_member('Ade Okafor', 'Ade@voltline.example', '+234 803 000 1111', 'Foreman') is not null);
+select pg_temp.expect_error($q$select public.add_team_member('Ade', 'ade@voltline.example')$q$, 'already on a contractor team');
+select pg_temp.expect_error($q$insert into public.vendor_team_members (vendor_id, full_name, email) values (public.my_vendor_id(), 'x', 'x@x.example')$q$, 'permission denied');
+select 'check-in owner: ' || (public.check_in((select qr_token from qr), 6.4414, 3.4723) is not null);
+reset role;
+insert into auth.users (id, email, email_confirmed_at) values ('00000000-0000-0000-0000-000000000006', 'ade@voltline.example', now());
+select 'member role: ' || role from public.profiles where id = '00000000-0000-0000-0000-000000000006';
+select pg_temp.as_user('00000000-0000-0000-0000-000000000006');
+select 'member has no vendor account: ' || (public.my_vendor_id() is null);
+select 'member sees: ' || string_agg(company || ' / ' || coalesce(project_name, '-'), ', ') from public.my_crew_info();
+select 'member sees docs: ' || count(*) from public.vendor_documents;
+select 'member sees assignments: ' || count(*) from public.project_vendors;
+select pg_temp.expect_error($q$select public.add_team_member('Bola', 'bola@voltline.example')$q$, 'Contractors only');
+select 'member checked in: ' || (public.check_in((select qr_token from qr), 6.4414, 3.4723) is not null);
+select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.4414, 3.4723)', 'already checked in');
+select 'member sees own visit: ' || count(*) from public.site_visits;
+select 'member checked out: ' || (public.check_out((select qr_token from qr), 6.4414, 3.4723, 'Cable pulled', '{}') is not null);
+reset role;
+select 'owner still on site: ' || count(*) from public.site_visits where check_out_at is null and team_member_id is null;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000003');
+select 'owner out: ' || (public.check_out((select qr_token from qr), 6.4414, 3.4723, 'Done', '{}') is not null);
+select public.remove_team_member((select id from public.vendor_team_members));
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000006');
+select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.4414, 3.4723)', 'Vendors only');
+reset role;
+
+-- admins remove a vendor from a project
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+create temp table extra as select public.invite_vendor('10000000-0000-0000-0000-000000000001', 'Cool Air', 'hello@coolair.example', 'hvac') as a;
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select pg_temp.expect_error($q$select public.remove_vendor_from_project((select a from extra), 'x')$q$, 'No permission');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select pg_temp.expect_error($q$select public.remove_vendor_from_project((select a from extra), '')$q$, 'Give a reason');
+select public.remove_vendor_from_project((select a from extra), 'Duplicate invite');
+select pg_temp.expect_error($q$select public.remove_vendor_from_project((select a from extra), 'again')$q$, 'not on the project');
+reset role;
+select 'vendors on project: ' || string_agg(v.company, ', ') from public.project_vendors pv join public.vendors v on v.id = pv.vendor_id;
+select 'removal logged: ' || summary from public.admin_activity where summary like 'Removed%';
+delete from public.vendors where company = 'Cool Air';  -- keep later single-vendor checks simple
 
 -- payments: admins record, Super Admin approves or denies, only approved ones count as spent
 select pg_temp.as_user('00000000-0000-0000-0000-000000000002');

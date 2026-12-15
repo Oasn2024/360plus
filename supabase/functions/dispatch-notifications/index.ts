@@ -7,6 +7,7 @@ const EMAIL_KINDS = new Set([
   "jcf_signed", "weekly_report_overdue", "vendor_submitted",
   "project_deletion_request", "project_deletion_approved", "project_deletion_rejected",
   "payment_pending", "payment_approved", "payment_denied",
+  "doc_rejected", "doc_uploaded", "contract_assigned", "vendor_removed",
   "weekly_report_approved", "weekly_report_rejected", "weekly_report_deleted", "weekly_report_resubmitted",
 ]);
 

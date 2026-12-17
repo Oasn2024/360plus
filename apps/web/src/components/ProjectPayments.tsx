@@ -1,15 +1,16 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useAuth } from "../lib/auth";
 import {
-  budget, errText, fmtDate, money, PAYMENT_COLS, PAYMENT_STAGES, PAYMENT_STATUS, personName, safeName, signedUrl, supabase,
-  type Payment, type Project,
+  budget, errText, fmtDate, money, PAYMENT_COLS, PAYMENT_STAGES, PAYMENT_STATUS, personName, receiptMatches, receiptTotalError,
+  signedUrl, supabase, uploadReceipt, type Payment, type Project,
 } from "../lib/supabase";
 
 type VendorOpt = { id: string; company: string; boq: number | null };
 
 // Payments on one project. Any Admin records a payment to a contractor/vendor or a miscellaneous expense.
 // The Super Admin approves or denies it; only approved payments are deducted from the total project cost.
-// The database enforces the same rules (record_payment, review_payment, withdraw_payment).
+// Every payment needs an uploaded receipt whose total equals the amount exactly, before it can be recorded
+// or approved. The database enforces the same rules (record_payment, review_payment, attach_payment_receipt).
 export default function ProjectPayments({ p, vendors }: { p: Project; vendors: VendorOpt[] }) {
   const { profile } = useAuth();
   const [rows, setRows] = useState<Payment[]>([]);
@@ -17,6 +18,7 @@ export default function ProjectPayments({ p, vendors }: { p: Project; vendors: V
   const [busy, setBusy] = useState(false);
   const [category, setCategory] = useState<"contractor" | "miscellaneous">(vendors.length ? "contractor" : "miscellaneous");
   const [showForm, setShowForm] = useState(false);
+  const [attachFor, setAttachFor] = useState<string | null>(null);
   const isSuper = !!profile?.is_super_admin;
 
   async function load() {
@@ -30,34 +32,51 @@ export default function ProjectPayments({ p, vendors }: { p: Project; vendors: V
     setBusy(true); setMsg(null);
     const { error } = await fn();
     setBusy(false);
-    if (error) return setMsg({ t: errText(error), err: true });
-    setMsg({ t: ok }); await load();
+    if (error) { setMsg({ t: errText(error), err: true }); return false; }
+    setMsg({ t: ok }); await load(); return true;
   }
 
   async function record(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = e.currentTarget, f = new FormData(form);
     const amount = Number(f.get("amount"));
-    setBusy(true); setMsg(null);
-    let receipt: string | null = null;
     const file = f.get("receipt") as File | null;
-    if (file && file.size) {
-      receipt = `${p.id}/payments/${Date.now()}-${safeName(file.name)}`;
-      const up = await supabase.storage.from("project-docs").upload(receipt, file);
-      if (up.error) { setBusy(false); return setMsg({ t: errText(up.error), err: true }); }
-    }
+    if (!file || !file.size) return setMsg({ t: "Attach the receipt for this payment.", err: true });
+    const mismatch = receiptTotalError(f.get("amount"), f.get("receipt_amount"), p.currency);
+    if (mismatch) return setMsg({ t: mismatch, err: true });
+    setBusy(true); setMsg(null);
+    let receipt: string;
+    try { receipt = await uploadReceipt(p.id, "payments", file); }
+    catch (err) { setBusy(false); return setMsg({ t: errText(err), err: true }); }
     const { error } = await supabase.rpc("record_payment", {
       pid: p.id, p_category: category, p_vendor: category === "contractor" ? String(f.get("vendor") || "") || null : null,
       p_payee: category === "miscellaneous" ? String(f.get("payee") || "") : null,
       p_stage: String(f.get("stage") || ""), p_description: String(f.get("description") || ""),
       p_amount: amount, p_paid_on: String(f.get("paid_on") || ""), p_reference: String(f.get("reference") || "") || null,
-      p_receipt_path: receipt,
+      p_receipt_path: receipt, p_receipt_amount: Number(f.get("receipt_amount")),
     });
     setBusy(false);
     if (error) return setMsg({ t: errText(error), err: true });
     setMsg({ t: isSuper ? `Payment of ${money(amount, p.currency)} recorded and approved.`
       : `Payment of ${money(amount, p.currency)} recorded. It counts against the budget once the Super Admin approves it.` });
     form.reset(); setShowForm(false); load();
+  }
+
+  // Attach a matching receipt to a payment recorded before receipts were required (or with a wrong total).
+  async function attach(e: React.FormEvent<HTMLFormElement>, x: Payment) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget), file = f.get("file") as File | null;
+    if ((!file || !file.size) && !x.receipt_path) return setMsg({ t: "Attach the receipt for this payment.", err: true });
+    const mismatch = receiptTotalError(x.amount, f.get("total"), p.currency);
+    if (mismatch) return setMsg({ t: mismatch, err: true });
+    setBusy(true); setMsg(null);
+    let path: string | null = null;
+    try { if (file && file.size) path = await uploadReceipt(p.id, "payments", file); }
+    catch (err) { setBusy(false); return setMsg({ t: errText(err), err: true }); }
+    setBusy(false);
+    const ok = await call(() => supabase.rpc("attach_payment_receipt", { payment: x.id, p_receipt_path: path, p_receipt_amount: Number(f.get("total")) }),
+      x.status === "pending" ? "Receipt attached. The payment can now be approved." : "Receipt attached.");
+    if (ok) setAttachFor(null);
   }
 
   async function openReceipt(path: string) {
@@ -111,28 +130,52 @@ export default function ProjectPayments({ p, vendors }: { p: Project; vendors: V
         <tbody>{rows.map((x) => {
           const [label, tone] = PAYMENT_STATUS[x.status];
           const left = b.running.get(x.id);
+          const matched = receiptMatches(x);
+          const canAttach = !matched && (x.status === "pending" || (x.status === "approved" && isSuper));
           return (
-            <tr key={x.id}>
+            <Fragment key={x.id}>
+            <tr>
               <td className="nowrap">{fmtDate(x.paid_on)}</td>
               <td><b>{x.payee}</b><div className="small mute">{x.category === "contractor" ? "Contractor / vendor" : "Miscellaneous"}</div></td>
               <td>{x.stage}</td>
               <td>{x.description}{x.reference && <div className="small mute">Ref {x.reference}</div>}
-                {x.receipt_path && <div><button className="link small" onClick={() => openReceipt(x.receipt_path!)}>Proof of payment</button></div>}
+                {x.receipt_path && <div><button className="link small" onClick={() => openReceipt(x.receipt_path!)}>Receipt</button>
+                  {matched && <span className="small ok-t"> · total matches</span>}</div>}
+                {!matched && x.status !== "denied" && x.status !== "withdrawn" &&
+                  <div className="small bad-t">{x.receipt_path ? "Receipt total not confirmed" : "No receipt"}{x.status === "pending" ? ": cannot be approved yet" : ""}</div>}
                 <div className="small mute">Recorded by {personName(x.recorder)}</div></td>
               <td className="num nowrap">{money(x.amount, p.currency)}</td>
               <td className="num nowrap">{left != null ? <span className={left < 0 ? "bad-t" : ""}>{money(left, p.currency)}</span> : <span className="mute">—</span>}</td>
               <td><span className={`stamp ${tone}`}>{label}</span>{x.review_note && x.status !== "withdrawn" && <div className="small mute">{x.review_note}</div>}</td>
               <td>{x.status === "pending" && (
                 <form className="row-btns tight" onSubmit={(e) => e.preventDefault()}>
-                  {isSuper && <button type="button" className="small" disabled={busy}
+                  {isSuper && <button type="button" className="small" disabled={busy || !matched}
+                    title={matched ? undefined : "Attach a receipt whose total matches the amount first"}
                     onClick={() => call(() => supabase.rpc("review_payment", { payment: x.id, approve: true }), "Payment approved and deducted from the budget.")}>Approve</button>}
                   {isSuper && <input name="note" placeholder="Reason to deny" className="small-input" />}
                   {isSuper && <button type="button" className="small danger" disabled={busy}
                     onClick={(e) => call(() => supabase.rpc("review_payment", { payment: x.id, approve: false, note: String(new FormData(e.currentTarget.form!).get("note") || "") }), "Payment denied.")}>Deny</button>}
                   {(isSuper || x.recorded_by === profile?.id) && <button type="button" className="small ghost" disabled={busy}
                     onClick={() => call(() => supabase.rpc("withdraw_payment", { payment: x.id }), "Payment withdrawn.")}>Withdraw</button>}
-                </form>)}</td>
-            </tr>);
+                </form>)}
+                {canAttach && attachFor !== x.id && <button type="button" className="small ghost" disabled={busy}
+                  onClick={() => { setAttachFor(x.id); setMsg(null); }}>Attach receipt</button>}</td>
+            </tr>
+            {canAttach && attachFor === x.id && (
+              <tr><td colSpan={8}>
+                <form className="panel grid-form" onSubmit={(e) => attach(e, x)}>
+                  <label>Receipt (photo or PDF){x.receipt_path && " (leave empty to keep the one attached)"}
+                    <input name="file" type="file" accept=".pdf,image/*" required={!x.receipt_path} /></label>
+                  <label>Total on the receipt ({p.currency})<input name="total" type="number" min="0.01" step="0.01" required
+                    placeholder={String(Number(x.amount).toFixed(2))} /></label>
+                  <p className="span small mute">The total on the receipt must be exactly {money(x.amount, p.currency)}. If the payment amount is wrong, withdraw it and record it again.</p>
+                  <div className="span row-btns">
+                    <button disabled={busy}>Attach receipt</button>
+                    <button type="button" className="ghost" onClick={() => setAttachFor(null)}>Cancel</button>
+                  </div>
+                </form>
+              </td></tr>)}
+            </Fragment>);
         })}
           {!rows.length && <tr><td colSpan={8} className="mute">No payments recorded yet.</td></tr>}
         </tbody>
@@ -155,9 +198,11 @@ export default function ProjectPayments({ p, vendors }: { p: Project; vendors: V
           <label>Date paid<input name="paid_on" type="date" defaultValue={today} max={today} required /></label>
           <label>Reference (optional)<input name="reference" placeholder="Transfer or cheque number" /></label>
           <label className="span">What is it for<input name="description" required placeholder="e.g. 40% advance on approved BOQ" /></label>
-          <label className="span">Proof of payment (optional)<input name="receipt" type="file" accept=".pdf,image/*" /></label>
-          <p className="span small mute">{isSuper ? "As Super Admin, your payments are approved straight away."
-            : "The Super Admin is notified and must approve this payment before it is deducted from the budget."}</p>
+          <label>Receipt (photo or PDF)<input name="receipt" type="file" accept=".pdf,image/*" required /></label>
+          <label>Total on the receipt ({p.currency})<input name="receipt_amount" type="number" min="0.01" step="0.01" required /></label>
+          <p className="span small mute">The total on the receipt must be exactly the same as the amount, to the cent.{" "}
+            {isSuper ? "As Super Admin, your payments are approved straight away."
+            : "The Super Admin must approve this payment before it is deducted from the budget."}</p>
           <div className="span row-btns">
             <button disabled={busy}>Record payment</button>
             <button type="button" className="ghost" onClick={() => setShowForm(false)}>Cancel</button>

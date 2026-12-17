@@ -6,7 +6,7 @@ const EMAIL_KINDS = new Set([
   "vendor_approved", "vendor_rejected", "report_assigned", "doc_expiring",
   "jcf_signed", "weekly_report_overdue", "vendor_submitted",
   "project_deletion_request", "project_deletion_approved", "project_deletion_rejected",
-  "payment_pending", "payment_approved", "payment_denied",
+  "payment_approved", "payment_denied",  // payment_pending stays in the app only (Sal, Dec 17)
   "doc_rejected", "doc_uploaded", "contract_assigned", "vendor_removed",
   "weekly_report_approved", "weekly_report_rejected", "weekly_report_deleted", "weekly_report_resubmitted",
 ]);

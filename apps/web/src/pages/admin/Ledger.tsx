@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
 import {
-  budget, errText, fmtDate, fmtTime, money, PAYMENT_COLS, PAYMENT_STATUS, personName, PROJECT_COLS, supabase,
+  budget, errText, fmtDate, fmtTime, money, PAYMENT_COLS, PAYMENT_STATUS, personName, PROJECT_COLS, receiptMatches, signedUrl, supabase,
   type Payment, type Project,
 } from "../../lib/supabase";
 import { downloadCsv as saveCsv, parseDay as parse, periodRange as range, ymd, type Period } from "../../lib/period";
@@ -100,6 +100,7 @@ export default function Ledger() {
         {pending.map((x) => {
           const p = byId.get(x.project_id);
           const b = p ? budget(p.value, pays.filter((y) => y.project_id === p.id)) : null;
+          const matched = receiptMatches(x);
           return (
             <form key={x.id} className="stack-form approval" onSubmit={(e) => e.preventDefault()}>
               <p><b>{p ? money(x.amount, p.currency) : x.amount}</b> to <b>{x.payee}</b> · {x.stage}
@@ -107,9 +108,17 @@ export default function Ledger() {
                 <br /><span className="small">{x.description}{x.reference ? ` · Ref ${x.reference}` : ""} · paid {fmtDate(x.paid_on)} · recorded by {personName(x.recorder)}</span>
                 {p && b && <><br /><span className={`small ${b.remaining - Number(x.amount) < 0 ? "bad-t" : "mute"}`}>
                   Remaining budget {money(b.remaining, p.currency)} now, {money(b.remaining - Number(x.amount), p.currency)} after approving.</span></>}
+                <br />{x.receipt_path && <button type="button" className="link small" onClick={async () => {
+                  const url = await signedUrl("project-docs", x.receipt_path!);
+                  if (url) window.open(url, "_blank", "noopener"); else setMsg({ t: "Could not open the receipt", err: true });
+                }}>Open receipt</button>}
+                {matched ? <span className="small ok-t"> · receipt total matches</span>
+                  : <span className="small bad-t">{x.receipt_path ? " · receipt total not confirmed" : "No receipt"}: cannot be approved until a receipt
+                    totalling exactly {p ? money(x.amount, p.currency) : x.amount} is attached on the project page.</span>}
               </p>
               <div className="row-btns tight">
-                <button type="button" disabled={busy} onClick={() => review(x, true, "")}>Approve</button>
+                <button type="button" disabled={busy || !matched} title={matched ? undefined : "Needs a matching receipt first"}
+                  onClick={() => review(x, true, "")}>Approve</button>
                 <input name="note" placeholder="Reason to deny" />
                 <button type="button" className="danger" disabled={busy}
                   onClick={(e) => review(x, false, String(new FormData(e.currentTarget.form!).get("note") || ""))}>Deny</button>

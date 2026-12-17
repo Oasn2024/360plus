@@ -120,7 +120,9 @@ export function budget(value: number, pays: Payment[]) {
   for (const x of approved) { left -= Number(x.amount); running.set(x.id, left); }
   const spent = approved.reduce((s, x) => s + Number(x.amount), 0);
   const pending = pays.filter((x) => x.status === "pending").reduce((s, x) => s + Number(x.amount), 0);
+  // Money spent (approved) that has no receipt with a matching total.
+  const unreceipted = approved.filter((x) => !receiptMatches(x)).reduce((s, x) => s + Number(x.amount), 0);
   const byStage = new Map<string, number>();
   for (const x of approved) byStage.set(x.stage, (byStage.get(x.stage) ?? 0) + Number(x.amount));
-  return { spent, pending, remaining: Number(value) - spent, running, byStage };
+  return { spent, pending, unreceipted, remaining: Number(value) - spent, running, byStage };
 }

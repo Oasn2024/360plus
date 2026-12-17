@@ -98,6 +98,7 @@ export default function ProjectPayments({ p, vendors }: { p: Project; vendors: V
         <div><span>Remaining budget</span><b className={b.remaining < 0 ? "bad-t" : ""}>{money(b.remaining, p.currency)}</b></div>
         <div><span>Waiting for approval</span><b className={b.pending ? "warn-t" : ""}>{money(b.pending, p.currency)}</b></div>
         <div><span>Budget used</span><b>{p.value ? Math.round((b.spent / p.value) * 100) : 0}%</b></div>
+        <div><span>Spent without a matching receipt</span><b className={b.unreceipted ? "bad-t" : ""}>{money(b.unreceipted, p.currency)}</b></div>
         <div><span>If pending are approved</span><b className={b.remaining - b.pending < 0 ? "bad-t" : ""}>{money(b.remaining - b.pending, p.currency)}</b></div>
       </div>
       <div className="meter" aria-hidden><i style={{ width: `${Math.min(100, p.value ? (b.spent / p.value) * 100 : 0)}%` }} /></div>
@@ -131,7 +132,7 @@ export default function ProjectPayments({ p, vendors }: { p: Project; vendors: V
           const [label, tone] = PAYMENT_STATUS[x.status];
           const left = b.running.get(x.id);
           const matched = receiptMatches(x);
-          const canAttach = !matched && (x.status === "pending" || (x.status === "approved" && isSuper));
+          const canAttach = !matched && (x.status === "pending" || x.status === "approved");
           return (
             <Fragment key={x.id}>
             <tr>

@@ -302,8 +302,9 @@ select pg_temp.expect_error($q$select public.attach_payment_receipt((select id f
 select pg_temp.expect_error($q$select public.attach_payment_receipt((select id from public.project_payments where payee = 'Old diesel'), null, 1200)$q$, 'Attach the receipt');
 select public.attach_payment_receipt((select id from public.project_payments where payee = 'Old diesel'),
   '10000000-0000-0000-0000-000000000001/payments/d.pdf', 1200);
-select pg_temp.expect_error($q$select public.attach_payment_receipt((select id from public.project_payments where payee = 'Lagos State permits'),
-  '10000000-0000-0000-0000-000000000001/payments/x.pdf', 3500)$q$, 'waiting for approval');
+select pg_temp.expect_error($q$select public.attach_payment_receipt((select id from public.project_payments where payee = 'Site security'),
+  '10000000-0000-0000-0000-000000000001/payments/x.pdf', 999)$q$, 'waiting for approval or already approved');
+select public.attach_payment_receipt((select id from public.project_payments where payee = 'Lagos State permits'), null, 3500);
 reset role;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
 select public.review_payment((select id from public.project_payments where payee = 'Old diesel'), true);

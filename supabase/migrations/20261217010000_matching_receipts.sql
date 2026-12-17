@@ -6,7 +6,8 @@
 --    Payments cannot be recorded, and so cannot go to the Super Admin for approval, without it.
 -- 2. Payments already waiting for approval: the Super Admin cannot approve one until a receipt with a
 --    matching total is attached (attach_payment_receipt). Their recorders are told in the app.
---    Nothing already approved, denied or withdrawn is changed.
+--    Money already spent (approved payments) is never undone, but any without a matching receipt is
+--    flagged in the app until an Admin attaches one. Denied and withdrawn payments are left alone.
 -- 3. The Super Admin still sees new payments in the app, but no longer gets an email for each one
 --    (payment_pending was removed from the email kinds in dispatch-notifications).
 -- 4. Clients can no longer open files in a project's payments/ or capital/ folders.
@@ -114,7 +115,7 @@ begin
 end $$;
 
 -- Attach (or replace) the receipt on a payment that has none or whose total does not match.
--- Any Admin, on a payment waiting for approval; the Super Admin also on approved ones, to complete the records.
+-- Any Admin, on a payment waiting for approval or already approved (money spent), to complete the records.
 -- p_receipt_path null keeps the receipt already attached and only records its total.
 create or replace function public.attach_payment_receipt(payment uuid, p_receipt_path text, p_receipt_amount numeric) returns void
 language plpgsql security definer set search_path = public as $$
@@ -123,8 +124,8 @@ begin
   perform require(is_admin(), 'Admin only');
   select * into pay from project_payments where id = payment for update;
   perform require(pay.id is not null, 'Payment not found');
-  perform require(pay.status = 'pending' or (pay.status = 'approved' and is_super_admin()),
-    'A receipt can only be added to a payment waiting for approval');
+  perform require(pay.status in ('pending', 'approved'),
+    'A receipt can only be added to a payment waiting for approval or already approved');
   path := coalesce(nullif(trim(coalesce(p_receipt_path, '')), ''), pay.receipt_path);
   perform require_matching_receipt(path, pay.project_id::text || '/payments/', p_receipt_amount, pay.amount, 'payment');
   update project_payments set receipt_path = path, receipt_amount = round(p_receipt_amount, 2) where id = payment;
@@ -143,6 +144,13 @@ select x.recorded_by, 'payment_receipt_needed', 'Attach a matching receipt',
     || ' cannot be approved until you attach a receipt whose total is exactly the same amount.', x.id
 from project_payments x join projects pr on pr.id = x.project_id
 where x.status = 'pending' and x.recorded_by is not null and not receipt_matches(x.receipt_path, x.receipt_amount, x.amount);
+-- Approved payments (money already spent) without a matching receipt: tell whoever recorded them.
+insert into notifications (user_id, kind, title, body, ref_id)
+select x.recorded_by, 'payment_receipt_needed', 'Attach a matching receipt',
+  'Your approved payment of ' || pr.currency || ' ' || to_char(x.amount, 'FM999,999,999,990.00') || ' to ' || x.payee || ' on ' || pr.name
+    || ' has no receipt with a matching total. Attach one on the project page.', x.id
+from project_payments x join projects pr on pr.id = x.project_id
+where x.status = 'approved' and x.recorded_by is not null and not receipt_matches(x.receipt_path, x.receipt_amount, x.amount);
 
 -- ---------------------------------------------------------------- capital (loans, company cash, other)
 drop function public.save_capital(uuid, uuid, text, text, numeric, numeric, integer, date, text);

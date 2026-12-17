@@ -73,13 +73,13 @@ export default function Ledger() {
 
   function downloadCsv() {
     const rows: unknown[][] = [["Project", "Client", "Currency", "Date paid", "Paid to", "Type", "Stage", "What for", "Reference", "Amount",
-      "Status", "Balance after", "Recorded by", "Review note"]];
+      "Status", "Balance after", "Recorded by", "Review note", "Receipt matches"]];
     for (const p of shown) {
       const b = budget(p.value, pays.filter((x) => x.project_id === p.id));
       for (const x of pays.filter((x) => x.project_id === p.id && inPeriod(x))) {
         rows.push([p.name, p.client_name, p.currency, x.paid_on, x.payee, x.category === "contractor" ? "Contractor / vendor" : "Miscellaneous",
           x.stage, x.description, x.reference, Number(x.amount).toFixed(2), PAYMENT_STATUS[x.status][0],
-          b.running.has(x.id) ? b.running.get(x.id)!.toFixed(2) : "", personName(x.recorder), x.review_note]);
+          b.running.has(x.id) ? b.running.get(x.id)!.toFixed(2) : "", personName(x.recorder), x.review_note, receiptMatches(x) ? "Yes" : "No"]);
       }
     }
     saveCsv(`360-ledger-${from}-to-${to}.csv`, rows);
@@ -167,6 +167,7 @@ export default function Ledger() {
                 <div><span>Remaining at end of period</span><b className={p.value - approvedBefore - approvedIn < 0 ? "bad-t" : ""}>{money(p.value - approvedBefore - approvedIn, p.currency)}</b></div>
                 <div><span>Total spent to date</span><b>{money(b.spent, p.currency)}</b></div>
                 <div><span>Waiting for approval</span><b>{money(b.pending, p.currency)}</b></div>
+                <div><span>Spent without a matching receipt</span><b className={b.unreceipted ? "bad-t" : ""}>{money(b.unreceipted, p.currency)}</b></div>
               </div>
 
               <h3>Expenditure</h3>
@@ -181,7 +182,8 @@ export default function Ledger() {
                       <td>{x.description}{x.reference && <div className="small mute">Ref {x.reference}</div>}<div className="small mute">Recorded by {personName(x.recorder)}</div></td>
                       <td className="num nowrap">{money(x.amount, p.currency)}</td>
                       <td className="num nowrap">{b.running.has(x.id) ? money(b.running.get(x.id)!, p.currency) : "—"}</td>
-                      <td>{PAYMENT_STATUS[x.status][0]}{x.review_note && x.status === "denied" && <div className="small mute">{x.review_note}</div>}</td>
+                      <td>{PAYMENT_STATUS[x.status][0]}{x.review_note && x.status === "denied" && <div className="small mute">{x.review_note}</div>}
+                        {x.status === "approved" && !receiptMatches(x) && <div className="small bad-t">No matching receipt</div>}</td>
                     </tr>))}
                   {!rows.length && <tr><td colSpan={7} className="mute">No payments in this period.</td></tr>}
                   {rows.length > 0 && <tr><td colSpan={4}><b>Approved this period</b></td><td className="num nowrap"><b>{money(approvedIn, p.currency)}</b></td><td colSpan={2}></td></tr>}

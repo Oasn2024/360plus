@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
 import { compressImage, position } from "../../lib/media";
-import { errText, fmtDate, fmtTime, money, safeName, supabase } from "../../lib/supabase";
+import { errText, fmtDate, fmtTime, money, receiptTotalError, safeName, supabase } from "../../lib/supabase";
 
 // Gohit staff portal: staff sign in with the personal code an Admin gave them and work on any active project.
 
@@ -165,12 +165,15 @@ export function StaffProject() {
     e.preventDefault();
     const form = e.currentTarget, f = new FormData(form);
     if (!receipt) return setMsg({ t: "Attach a photo or PDF of the receipt.", err: true });
+    const mismatch = receiptTotalError(f.get("amount"), f.get("total"), p.currency);
+    if (mismatch) return setMsg({ t: mismatch, err: true });
+    const amount = Number(String(f.get("amount")).replace(/[^\d.]/g, ""));
     act(form, async () => {
       const body = await compressImage(receipt);
       const [path] = await uploadAll(p.id, sid, [body], [receipt.name]);
       const { error } = await supabase.from("staff_receipts").insert({
         project_id: p.id, staff_id: sid, payee: String(f.get("payee")).trim(),
-        amount: Number(String(f.get("amount")).replace(/[^\d.]/g, "")), spent_on: f.get("date"),
+        amount, receipt_amount: amount, spent_on: f.get("date"),
         description: String(f.get("desc")).trim(), receipt_path: path,
       });
       if (error) throw error;
@@ -228,6 +231,8 @@ export function StaffProject() {
               <label>Date<input name="date" type="date" required max={today} defaultValue={today} /></label>
             </div>
             <label>What it was for<input name="desc" required /></label>
+            <label>Total printed on the receipt ({p.currency})<input name="total" required inputMode="decimal" /></label>
+            <p className="small mute">The receipt total must be exactly the same as the amount.</p>
             <label>Receipt photo or PDF<input type="file" required accept="image/*,application/pdf" onChange={(e) => setReceipt(e.target.files?.[0] ?? null)} /></label>
             <button className="big-btn" disabled={busy}>{busy ? "Uploading…" : "Upload receipt"}</button>
           </form>)}

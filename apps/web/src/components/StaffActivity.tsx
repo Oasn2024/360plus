@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { MOVEMENTS, STAFF_REPORT_KIND } from "../pages/staff/Staff";
-import { errText, fmtDate, fmtTime, money, supabase } from "../lib/supabase";
+import { errText, fmtDate, fmtTime, money, receiptMatches, supabase } from "../lib/supabase";
 
 type Who = { staff_members: { full_name: string } | null };
 type Visit = Who & { id: string; check_in_at: string; check_out_at: string | null; site_log: string | null; photo_paths: string[]; auto_closed: boolean };
 type Report = Who & { id: string; kind: string; summary: string; findings: string | null; recommendations: string | null; photo_paths: string[]; submitted_at: string };
 type Inv = Who & { id: string; movement: string; item: string; quantity: number; unit: string; note: string | null; photo_paths: string[]; recorded_at: string };
-type Receipt = Who & { id: string; payee: string; amount: number; spent_on: string; description: string; receipt_path: string; submitted_at: string };
+type Receipt = Who & { id: string; payee: string; amount: number; spent_on: string; description: string; receipt_path: string; receipt_amount: number | null; submitted_at: string };
 
 const name = (x: Who) => x.staff_members?.full_name ?? "Staff";
 
@@ -44,7 +44,7 @@ export default function StaffActivity({ projectId, currency }: { projectId: stri
       supabase.from("staff_visits").select(`id,check_in_at,check_out_at,site_log,photo_paths,auto_closed,${who}`).eq("project_id", projectId).order("check_in_at", { ascending: false }).limit(100),
       supabase.from("staff_reports").select(`id,kind,summary,findings,recommendations,photo_paths,submitted_at,${who}`).eq("project_id", projectId).order("submitted_at", { ascending: false }),
       supabase.from("staff_inventory").select(`id,movement,item,quantity,unit,note,photo_paths,recorded_at,${who}`).eq("project_id", projectId).order("recorded_at", { ascending: false }),
-      supabase.from("staff_receipts").select(`id,payee,amount,spent_on,description,receipt_path,submitted_at,${who}`).eq("project_id", projectId).order("submitted_at", { ascending: false }),
+      supabase.from("staff_receipts").select(`id,payee,amount,spent_on,description,receipt_path,receipt_amount,submitted_at,${who}`).eq("project_id", projectId).order("submitted_at", { ascending: false }),
     ]).then(([v, r, i, c]) => {
       const e = v.error ?? r.error ?? i.error ?? c.error;
       if (e) { setErr(errText(e)); return; }
@@ -94,7 +94,8 @@ export default function StaffActivity({ projectId, currency }: { projectId: stri
         <thead><tr><th>Date</th><th>Paid to</th><th>For</th><th className="num">Amount</th><th>By</th><th></th></tr></thead>
         <tbody>{receipts.map((x) => (
           <tr key={x.id}><td className="nowrap">{fmtDate(x.spent_on)}</td><td>{x.payee}</td><td>{x.description}</td>
-            <td className="num nowrap">{money(x.amount, currency)}</td><td>{name(x)}</td>
+            <td className="num nowrap">{money(x.amount, currency)}{receiptMatches(x) ? null
+              : <div className="small bad-t">Receipt total not confirmed</div>}</td><td>{name(x)}</td>
             <td><button className="link small" onClick={() => openReceipt(x.receipt_path)}>Open receipt</button></td></tr>))}</tbody>
       </table></div>
         <p className="small mute">Total {money(receipts.reduce((s, x) => s + Number(x.amount), 0), currency)}. Receipts are not added to the payments ledger automatically.</p></>}

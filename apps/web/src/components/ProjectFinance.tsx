@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { errText, fmtDate, money, supabase, type Project } from "../lib/supabase";
+import { errText, fmtDate, money, receiptMatches, receiptTotalError, signedUrl, supabase, uploadReceipt, type Project } from "../lib/supabase";
 
 export type CapitalSource = "bank_loan" | "individual_loan" | "company_cash" | "other";
 export type CostType = "labor" | "expense" | "admin" | "other";
 type Capital = {
   id: string; source: CapitalSource; lender: string | null; amount: number; interest_rate: number;
   repayment_months: number | null; start_date: string | null; notes: string | null;
+  receipt_path: string | null; receipt_amount: number | null;
 };
 type Plan = { projected_labor: number; projected_expenses: number; projected_admin: number; projected_other: number; notes: string | null };
 type Pay = { id: string; payee: string; stage: string; description: string; amount: number; paid_on: string;
@@ -45,7 +46,7 @@ export default function ProjectFinance({ p }: { p: Project }) {
 
   async function load() {
     const [c, f, x] = await Promise.all([
-      supabase.from("project_capital").select("id,source,lender,amount,interest_rate,repayment_months,start_date,notes")
+      supabase.from("project_capital").select("id,source,lender,amount,interest_rate,repayment_months,start_date,notes,receipt_path,receipt_amount")
         .eq("project_id", p.id).order("created_at"),
       supabase.from("project_finance").select("projected_labor,projected_expenses,projected_admin,projected_other,notes")
         .eq("project_id", p.id).maybeSingle(),
@@ -70,12 +71,24 @@ export default function ProjectFinance({ p }: { p: Project }) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     const months = String(f.get("months") || "");
+    const ed = editing && editing !== "new" ? editing : null;
+    const file = f.get("receipt") as File | null;
+    if ((!file || !file.size) && !ed?.receipt_path) return setMsg({ t: "Attach the receipt or loan agreement for this entry.", err: true });
+    const mismatch = receiptTotalError(f.get("amount"), f.get("receipt_amount"), p.currency);
+    if (mismatch) return setMsg({ t: mismatch, err: true });
+    let path: string | null = null;
+    if (file && file.size) {
+      setBusy(true); setMsg(null);
+      try { path = await uploadReceipt(p.id, "capital", file); }
+      catch (err) { setBusy(false); return setMsg({ t: errText(err), err: true }); }
+    }
     const ok = await call(() => supabase.rpc("save_capital", {
       cap: editing && editing !== "new" ? editing.id : null, pid: p.id, p_source: source,
       p_lender: String(f.get("lender") || "") || null, p_amount: Number(f.get("amount")),
       p_interest_rate: source === "company_cash" ? 0 : Number(f.get("rate") || 0),
       p_repayment_months: months ? Number(months) : null, p_start_date: String(f.get("start") || "") || null,
       p_notes: String(f.get("notes") || "") || null,
+      p_receipt_path: path, p_receipt_amount: Number(f.get("receipt_amount")),
     }), editing === "new" ? "Capital added." : "Capital updated.");
     if (ok) setEditing(null);
   }
@@ -164,7 +177,12 @@ export default function ProjectFinance({ p }: { p: Project }) {
           return (
             <tr key={c.id}>
               <td><b>{SOURCE_LABEL[c.source]}</b>{c.lender && <div className="small">{c.lender}</div>}
-                {c.notes && <div className="small mute">{c.notes}</div>}</td>
+                {c.notes && <div className="small mute">{c.notes}</div>}
+                {c.receipt_path && <button className="link small" onClick={async () => {
+                  const url = await signedUrl("project-docs", c.receipt_path!);
+                  if (url) window.open(url, "_blank", "noopener"); else setMsg({ t: "Could not open the receipt", err: true });
+                }}>Receipt</button>}
+                {!receiptMatches(c) && <div className="small bad-t">{c.receipt_path ? "Receipt total not confirmed" : "No receipt"}: edit to attach one</div>}</td>
               <td className="num nowrap">{m(c.amount)}</td>
               <td className="num nowrap">{isLoan && Number(c.interest_rate) > 0 ? <>{m(i)}<div className="small mute">{Number(c.interest_rate)}% a year</div></> : <span className="mute">—</span>}</td>
               <td className="nowrap">{c.repayment_months ? <>{c.repayment_months} months
@@ -194,8 +212,13 @@ export default function ProjectFinance({ p }: { p: Project }) {
           {source !== "company_cash" && <label>Interest rate (% a year)<input name="rate" type="number" min="0" max="100" step="0.001" defaultValue={ed?.interest_rate ?? 0} /></label>}
           <label>Repayment period (months){!loanSource && " (optional)"}<input name="months" type="number" min="1" max="600" step="1" required={loanSource} defaultValue={ed?.repayment_months ?? ""} /></label>
           <label>Received on (optional)<input name="start" type="date" defaultValue={ed?.start_date ?? ""} /></label>
+          <label>Receipt or loan agreement{ed?.receipt_path ? " (leave empty to keep the one attached)" : ""}
+            <input name="receipt" type="file" accept=".pdf,image/*" required={!ed?.receipt_path} /></label>
+          <label>Total on the receipt ({cur})<input name="receipt_amount" type="number" min="0.01" step="0.01" required
+            defaultValue={ed?.receipt_amount ?? ""} /></label>
           <label className="span">Notes (optional)<input name="notes" defaultValue={ed?.notes ?? ""} placeholder="e.g. secured against equipment, repaid monthly" /></label>
-          <p className="span small mute">Interest is simple interest: amount × rate × months ÷ 12. Company cash carries no interest.</p>
+          <p className="span small mute">The total on the receipt must be exactly the same as the amount.
+            Interest is simple interest: amount × rate × months ÷ 12. Company cash carries no interest.</p>
           <div className="span row-btns">
             <button disabled={busy}>{editing === "new" ? "Add capital" : "Save changes"}</button>
             <button type="button" className="ghost" onClick={() => setEditing(null)}>Cancel</button>

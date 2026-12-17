@@ -73,15 +73,35 @@ export function qrPayload(token: string) {
 
 export const safeName = (name: string) => name.replace(/[^\w.\-]+/g, "_");
 
+// Receipts (Sal, Dec 17): every payment, expense and capital entry needs an uploaded receipt whose total
+// equals the amount exactly. Same rule as receipt_matches() in the database.
+export const toCents = (v: unknown) => Math.round(Number(String(v ?? "").replace(/[^\d.-]/g, "")) * 100);
+export const receiptMatches = (x: { receipt_path: string | null; receipt_amount: number | null; amount: number }) =>
+  !!x.receipt_path && x.receipt_amount != null && toCents(x.receipt_amount) === toCents(x.amount);
+// Checks a receipt total typed in a form against the amount; returns an error message or null.
+export function receiptTotalError(amount: unknown, total: unknown, currency: string) {
+  if (String(total ?? "").trim() === "") return "Enter the total shown on the receipt.";
+  if (toCents(total) !== toCents(amount))
+    return `The receipt total ${money(toCents(total) / 100, currency)} does not match the amount ${money(toCents(amount) / 100, currency)}. They must be exactly the same.`;
+  return null;
+}
+// Uploads a receipt to project-docs/{project}/{folder}/ and returns its path.
+export async function uploadReceipt(projectId: string, folder: "payments" | "capital", file: File) {
+  const path = `${projectId}/${folder}/${Date.now()}-${safeName(file.name)}`;
+  const up = await supabase.storage.from("project-docs").upload(path, file);
+  if (up.error) throw up.error;
+  return path;
+}
+
 export type PaymentStatus = "pending" | "approved" | "denied" | "withdrawn";
 export type Payment = {
   id: string; project_id: string; category: "contractor" | "miscellaneous"; vendor_id: string | null; payee: string;
   stage: string; description: string; amount: number; paid_on: string; reference: string | null; receipt_path: string | null;
-  status: PaymentStatus; recorded_by: string | null; recorded_at: string; reviewed_at: string | null; review_note: string | null;
+  receipt_amount: number | null; status: PaymentStatus; recorded_by: string | null; recorded_at: string; reviewed_at: string | null; review_note: string | null;
   recorder: { full_name: string | null; email: string | null } | null;
 };
 export const PAYMENT_COLS =
-  "id,project_id,category,vendor_id,payee,stage,description,amount,paid_on,reference,receipt_path,status,recorded_by,recorded_at,reviewed_at,review_note,recorder:profiles!project_payments_recorded_by_fkey(full_name,email)";
+  "id,project_id,category,vendor_id,payee,stage,description,amount,paid_on,reference,receipt_path,receipt_amount,status,recorded_by,recorded_at,reviewed_at,review_note,recorder:profiles!project_payments_recorded_by_fkey(full_name,email)";
 // Suggested stages of work; Admins can also type their own.
 export const PAYMENT_STAGES = [
   "Mobilization / advance", "Materials", "Labour", "Interim payment", "Variation", "Final payment", "Retention release", "Miscellaneous",
@@ -100,7 +120,9 @@ export function budget(value: number, pays: Payment[]) {
   for (const x of approved) { left -= Number(x.amount); running.set(x.id, left); }
   const spent = approved.reduce((s, x) => s + Number(x.amount), 0);
   const pending = pays.filter((x) => x.status === "pending").reduce((s, x) => s + Number(x.amount), 0);
+  // Money spent (approved) that has no receipt with a matching total.
+  const unreceipted = approved.filter((x) => !receiptMatches(x)).reduce((s, x) => s + Number(x.amount), 0);
   const byStage = new Map<string, number>();
   for (const x of approved) byStage.set(x.stage, (byStage.get(x.stage) ?? 0) + Number(x.amount));
-  return { spent, pending, remaining: Number(value) - spent, running, byStage };
+  return { spent, pending, unreceipted, remaining: Number(value) - spent, running, byStage };
 }

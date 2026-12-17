@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../lib/auth";
 import {
-  budget, errText, fmtDate, fmtTime, money, PAYMENT_COLS, PAYMENT_STATUS, personName, PROJECT_COLS, supabase,
+  budget, errText, fmtDate, fmtTime, money, PAYMENT_COLS, PAYMENT_STATUS, personName, PROJECT_COLS, receiptMatches, signedUrl, supabase,
   type Payment, type Project,
 } from "../../lib/supabase";
 import { downloadCsv as saveCsv, parseDay as parse, periodRange as range, ymd, type Period } from "../../lib/period";
@@ -73,13 +73,13 @@ export default function Ledger() {
 
   function downloadCsv() {
     const rows: unknown[][] = [["Project", "Client", "Currency", "Date paid", "Paid to", "Type", "Stage", "What for", "Reference", "Amount",
-      "Status", "Balance after", "Recorded by", "Review note"]];
+      "Status", "Balance after", "Recorded by", "Review note", "Receipt matches"]];
     for (const p of shown) {
       const b = budget(p.value, pays.filter((x) => x.project_id === p.id));
       for (const x of pays.filter((x) => x.project_id === p.id && inPeriod(x))) {
         rows.push([p.name, p.client_name, p.currency, x.paid_on, x.payee, x.category === "contractor" ? "Contractor / vendor" : "Miscellaneous",
           x.stage, x.description, x.reference, Number(x.amount).toFixed(2), PAYMENT_STATUS[x.status][0],
-          b.running.has(x.id) ? b.running.get(x.id)!.toFixed(2) : "", personName(x.recorder), x.review_note]);
+          b.running.has(x.id) ? b.running.get(x.id)!.toFixed(2) : "", personName(x.recorder), x.review_note, receiptMatches(x) ? "Yes" : "No"]);
       }
     }
     saveCsv(`360-ledger-${from}-to-${to}.csv`, rows);
@@ -100,6 +100,7 @@ export default function Ledger() {
         {pending.map((x) => {
           const p = byId.get(x.project_id);
           const b = p ? budget(p.value, pays.filter((y) => y.project_id === p.id)) : null;
+          const matched = receiptMatches(x);
           return (
             <form key={x.id} className="stack-form approval" onSubmit={(e) => e.preventDefault()}>
               <p><b>{p ? money(x.amount, p.currency) : x.amount}</b> to <b>{x.payee}</b> · {x.stage}
@@ -107,9 +108,17 @@ export default function Ledger() {
                 <br /><span className="small">{x.description}{x.reference ? ` · Ref ${x.reference}` : ""} · paid {fmtDate(x.paid_on)} · recorded by {personName(x.recorder)}</span>
                 {p && b && <><br /><span className={`small ${b.remaining - Number(x.amount) < 0 ? "bad-t" : "mute"}`}>
                   Remaining budget {money(b.remaining, p.currency)} now, {money(b.remaining - Number(x.amount), p.currency)} after approving.</span></>}
+                <br />{x.receipt_path && <button type="button" className="link small" onClick={async () => {
+                  const url = await signedUrl("project-docs", x.receipt_path!);
+                  if (url) window.open(url, "_blank", "noopener"); else setMsg({ t: "Could not open the receipt", err: true });
+                }}>Open receipt</button>}
+                {matched ? <span className="small ok-t"> · receipt total matches</span>
+                  : <span className="small bad-t">{x.receipt_path ? " · receipt total not confirmed" : "No receipt"}: cannot be approved until a receipt
+                    totalling exactly {p ? money(x.amount, p.currency) : x.amount} is attached on the project page.</span>}
               </p>
               <div className="row-btns tight">
-                <button type="button" disabled={busy} onClick={() => review(x, true, "")}>Approve</button>
+                <button type="button" disabled={busy || !matched} title={matched ? undefined : "Needs a matching receipt first"}
+                  onClick={() => review(x, true, "")}>Approve</button>
                 <input name="note" placeholder="Reason to deny" />
                 <button type="button" className="danger" disabled={busy}
                   onClick={(e) => review(x, false, String(new FormData(e.currentTarget.form!).get("note") || ""))}>Deny</button>
@@ -158,6 +167,7 @@ export default function Ledger() {
                 <div><span>Remaining at end of period</span><b className={p.value - approvedBefore - approvedIn < 0 ? "bad-t" : ""}>{money(p.value - approvedBefore - approvedIn, p.currency)}</b></div>
                 <div><span>Total spent to date</span><b>{money(b.spent, p.currency)}</b></div>
                 <div><span>Waiting for approval</span><b>{money(b.pending, p.currency)}</b></div>
+                <div><span>Spent without a matching receipt</span><b className={b.unreceipted ? "bad-t" : ""}>{money(b.unreceipted, p.currency)}</b></div>
               </div>
 
               <h3>Expenditure</h3>
@@ -172,7 +182,8 @@ export default function Ledger() {
                       <td>{x.description}{x.reference && <div className="small mute">Ref {x.reference}</div>}<div className="small mute">Recorded by {personName(x.recorder)}</div></td>
                       <td className="num nowrap">{money(x.amount, p.currency)}</td>
                       <td className="num nowrap">{b.running.has(x.id) ? money(b.running.get(x.id)!, p.currency) : "—"}</td>
-                      <td>{PAYMENT_STATUS[x.status][0]}{x.review_note && x.status === "denied" && <div className="small mute">{x.review_note}</div>}</td>
+                      <td>{PAYMENT_STATUS[x.status][0]}{x.review_note && x.status === "denied" && <div className="small mute">{x.review_note}</div>}
+                        {x.status === "approved" && !receiptMatches(x) && <div className="small bad-t">No matching receipt</div>}</td>
                     </tr>))}
                   {!rows.length && <tr><td colSpan={7} className="mute">No payments in this period.</td></tr>}
                   {rows.length > 0 && <tr><td colSpan={4}><b>Approved this period</b></td><td className="num nowrap"><b>{money(approvedIn, p.currency)}</b></td><td colSpan={2}></td></tr>}

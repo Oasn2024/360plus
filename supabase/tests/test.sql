@@ -257,12 +257,20 @@ select pg_temp.expect_error($q$select public.record_payment('10000000-0000-0000-
   null, 'Dangote', 'Materials', 'Cement', 0, current_date)$q$, 'above zero');
 select pg_temp.expect_error($q$insert into public.project_payments (project_id, category, payee, stage, description, amount, paid_on, status)
   values ('10000000-0000-0000-0000-000000000001', 'miscellaneous', 'x', 'x', 'x', 1, current_date, 'approved')$q$, 'permission denied');
+select pg_temp.expect_error($q$select public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous',
+  null, 'Dangote', 'Materials', 'Cement', 1000, current_date)$q$, 'Attach the receipt');
+select pg_temp.expect_error($q$select public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous',
+  null, 'Dangote', 'Materials', 'Cement', 1000, current_date, null, '10000000-0000-0000-0000-000000000001/payments/r.pdf')$q$, 'Enter the total shown');
+select pg_temp.expect_error($q$select public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous',
+  null, 'Dangote', 'Materials', 'Cement', 1000, current_date, null, '10000000-0000-0000-0000-000000000001/payments/r.pdf', 1000.01)$q$, 'must be exactly the same');
+select pg_temp.expect_error($q$select public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous',
+  null, 'Dangote', 'Materials', 'Cement', 1000, current_date, null, 'other/payments/r.pdf', 1000)$q$, 'Upload the receipt again');
 select 'pay1 ' || (public.record_payment('10000000-0000-0000-0000-000000000001', 'contractor', (select id from public.vendors),
-  null, 'Mobilization', '40% advance on BOQ', 72000, current_date, 'TRF-001') is not null);
+  null, 'Mobilization', '40% advance on BOQ', 72000, current_date, 'TRF-001', '10000000-0000-0000-0000-000000000001/payments/r1.pdf', 72000) is not null);
 select 'pay2 ' || (public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous', null,
-  'Dangote Cement', 'Materials', '200 bags of cement', 8000.50, current_date - 3) is not null);
+  'Dangote Cement', 'Materials', '200 bags of cement', 8000.50, current_date - 3, null, '10000000-0000-0000-0000-000000000001/payments/r2.pdf', 8000.50) is not null);
 select 'pay3 ' || (public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous', null,
-  'Site security', 'Miscellaneous', 'Night guard, wrong amount', 999, current_date) is not null);
+  'Site security', 'Miscellaneous', 'Night guard, wrong amount', 999, current_date, null, '10000000-0000-0000-0000-000000000001/payments/r3.pdf', 999) is not null);
 select pg_temp.expect_error($q$select public.review_payment((select id from public.project_payments where stage = 'Mobilization'), true)$q$, 'Super Admin only');
 select public.withdraw_payment((select id from public.project_payments where payee = 'Site security'));
 select 'payee from vendor: ' || payee from public.project_payments where category = 'contractor';
@@ -278,8 +286,29 @@ select pg_temp.expect_error($q$select public.review_payment((select id from publ
 select public.review_payment((select id from public.project_payments where stage = 'Materials'), false, 'No receipt');
 select pg_temp.expect_error($q$select public.review_payment((select id from public.project_payments where stage = 'Materials'), true)$q$, 'already handled');
 select public.record_payment('10000000-0000-0000-0000-000000000001', 'miscellaneous', null,
-  'Lagos State permits', 'Miscellaneous', 'Building permit', 3500, current_date);
+  'Lagos State permits', 'Miscellaneous', 'Building permit', 3500, current_date, null, '10000000-0000-0000-0000-000000000001/payments/r4.pdf', 3500);
 select 'super admin auto-approved: ' || status from public.project_payments where payee = 'Lagos State permits';
+reset role;
+-- a payment recorded before receipts were required: blocked from approval until a matching receipt is attached
+insert into public.project_payments (project_id, category, payee, stage, description, amount, paid_on, status, recorded_by)
+values ('10000000-0000-0000-0000-000000000001', 'miscellaneous', 'Old diesel', 'Miscellaneous', 'Generator diesel', 1200, current_date, 'pending',
+  '00000000-0000-0000-0000-000000000002');
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select pg_temp.expect_error($q$select public.review_payment((select id from public.project_payments where payee = 'Old diesel'), true)$q$, 'cannot be approved until a receipt');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
+select pg_temp.expect_error($q$select public.attach_payment_receipt((select id from public.project_payments where payee = 'Old diesel'),
+  '10000000-0000-0000-0000-000000000001/payments/d.pdf', 1100)$q$, 'must be exactly the same');
+select pg_temp.expect_error($q$select public.attach_payment_receipt((select id from public.project_payments where payee = 'Old diesel'), null, 1200)$q$, 'Attach the receipt');
+select public.attach_payment_receipt((select id from public.project_payments where payee = 'Old diesel'),
+  '10000000-0000-0000-0000-000000000001/payments/d.pdf', 1200);
+select pg_temp.expect_error($q$select public.attach_payment_receipt((select id from public.project_payments where payee = 'Site security'),
+  '10000000-0000-0000-0000-000000000001/payments/x.pdf', 999)$q$, 'waiting for approval or already approved');
+select public.attach_payment_receipt((select id from public.project_payments where payee = 'Lagos State permits'), null, 3500);
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
+select public.review_payment((select id from public.project_payments where payee = 'Old diesel'), true);
+select 'old payment approved after receipt: ' || status || ' ' || receipt_amount from public.project_payments where payee = 'Old diesel';
 reset role;
 select 'payments: ' || string_agg(stage || '=' || status, ', ' order by recorded_at) from public.project_payments;
 select 'spent ' || sum(amount) filter (where status = 'approved') || ', remaining ' || (1250000 - sum(amount) filter (where status = 'approved'))
@@ -293,11 +322,16 @@ select pg_temp.expect_error($q$select public.save_capital(null, '10000000-0000-0
 select pg_temp.expect_error($q$select public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'individual_loan', 'Mr Bello', 100000, 10)$q$, 'repayment period');
 select pg_temp.expect_error($q$select public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'company_cash', null, 0)$q$, 'above zero');
 select pg_temp.expect_error($q$insert into public.project_capital (project_id, source, amount) values ('10000000-0000-0000-0000-000000000001', 'other', 1)$q$, 'permission denied');
-select 'cap1 ' || (public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'bank_loan', 'Zenith Bank', 500000, 18, 24, current_date) is not null);
-select 'cap2 ' || (public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'individual_loan', 'Mr Bello', 100000, 10, 12) is not null);
-select 'cap3 ' || (public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'company_cash', null, 200000, 12, null) is not null);
+select pg_temp.expect_error($q$select public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'bank_loan', 'Zenith Bank', 500000, 18, 24)$q$, 'Attach the receipt for this loan');
+select pg_temp.expect_error($q$select public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'bank_loan', 'Zenith Bank', 500000, 18, 24, null, null,
+  '10000000-0000-0000-0000-000000000001/capital/z.pdf', 50000)$q$, 'must be exactly the same');
+select 'cap1 ' || (public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'bank_loan', 'Zenith Bank', 500000, 18, 24, current_date, null, '10000000-0000-0000-0000-000000000001/capital/z.pdf', 500000) is not null);
+select 'cap2 ' || (public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'individual_loan', 'Mr Bello', 100000, 10, 12, null, null, '10000000-0000-0000-0000-000000000001/capital/b.pdf', 100000) is not null);
+select 'cap3 ' || (public.save_capital(null, '10000000-0000-0000-0000-000000000001', 'company_cash', null, 200000, 12, null, null, null, '10000000-0000-0000-0000-000000000001/capital/c.pdf', 200000) is not null);
 select public.save_capital((select id from public.project_capital where lender = 'Mr Bello'), '10000000-0000-0000-0000-000000000001',
-  'individual_loan', 'Mr Bello', 120000, 10, 12, null, 'Raised after review');
+  'individual_loan', 'Mr Bello', 120000, 10, 12, null, 'Raised after review', null, 120000);
+select pg_temp.expect_error($q$select public.save_capital((select id from public.project_capital where lender = 'Mr Bello'), '10000000-0000-0000-0000-000000000001',
+  'individual_loan', 'Mr Bello', 130000, 10, 12, null, null, null, 120000)$q$, 'must be exactly the same');
 select 'company cash interest rate: ' || interest_rate from public.project_capital where source = 'company_cash';
 select public.save_finance_plan('10000000-0000-0000-0000-000000000001', 50000, 300000, 20000, 10000, 'Initial plan');
 select public.save_finance_plan('10000000-0000-0000-0000-000000000001', 60000, 300000, 20000, 10000, 'Revised');
@@ -545,9 +579,15 @@ insert into public.staff_reports (project_id, staff_id, kind, summary, findings)
 values ('10000000-0000-0000-0000-0000000000a1', public.my_staff_id(), 'initial_inspection', 'Site is clear', 'Soft soil at north corner');
 insert into public.staff_inventory (project_id, staff_id, movement, item, quantity, unit)
 values ('10000000-0000-0000-0000-0000000000a1', public.my_staff_id(), 'received', 'Cement', 40, 'bags');
-insert into public.staff_receipts (project_id, staff_id, payee, amount, spent_on, description, receipt_path)
+select pg_temp.expect_error($q$insert into public.staff_receipts (project_id, staff_id, payee, amount, spent_on, description, receipt_path, receipt_amount)
+  values ('10000000-0000-0000-0000-0000000000a1', public.my_staff_id(), 'Dangote depot', 2500, current_date, 'Cement',
+  '10000000-0000-0000-0000-0000000000a1/' || public.my_staff_id() || '/r.pdf', 2400)$q$, 'staff_receipts_total_matches');
+select pg_temp.expect_error($q$insert into public.staff_receipts (project_id, staff_id, payee, amount, spent_on, description, receipt_path)
+  values ('10000000-0000-0000-0000-0000000000a1', public.my_staff_id(), 'Dangote depot', 2500, current_date, 'Cement',
+  '10000000-0000-0000-0000-0000000000a1/' || public.my_staff_id() || '/r.pdf')$q$, 'staff_receipts_total_matches');
+insert into public.staff_receipts (project_id, staff_id, payee, amount, spent_on, description, receipt_path, receipt_amount)
 values ('10000000-0000-0000-0000-0000000000a1', public.my_staff_id(), 'Dangote depot', 2500, current_date, 'Cement',
-  '10000000-0000-0000-0000-0000000000a1/' || public.my_staff_id() || '/r.pdf');
+  '10000000-0000-0000-0000-0000000000a1/' || public.my_staff_id() || '/r.pdf', 2500);
 select pg_temp.expect_error($q$insert into public.staff_receipts (project_id, staff_id, payee, amount, spent_on, description, receipt_path)
   values ('10000000-0000-0000-0000-0000000000a1', public.my_staff_id(), 'X', 1, current_date, 'X', 'elsewhere/r.pdf')$q$, 'row-level security');
 select pg_temp.expect_error($q$insert into public.staff_reports (project_id, staff_id, kind, summary, submitted_at)

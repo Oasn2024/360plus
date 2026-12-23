@@ -108,8 +108,7 @@ function Dashboard() {
       {expired.map((d) => <div key={d.id} className="flash err">{d.name} expired {fmtDate(d.expires_on)}. Upload a valid replacement in My documents. Site check-in is blocked until it's approved.</div>)}
       {soon.map((d) => <div key={d.id} className="flash">{d.name} expires in {daysUntil(d.expires_on!)} days. Upload the renewal in My documents.</div>)}
       {rejected.map((d) => <div key={d.id} className="flash err">{d.name} was rejected{d.review_note ? `: ${d.review_note}` : ""}. <Link to="/vendor/documents">Upload a replacement</Link>.</div>)}
-      {v.openVisitProject && <div className="panel"><b className="ok-t">You are checked in on site.</b>
-        <p className="small">When you leave, scan the QR sign at the entrance again with your phone camera to check out.</p></div>}
+      <SiteCheckIn />
 
       <h2>Projects</h2>
       {v.assignments.map((a) => {
@@ -121,12 +120,20 @@ function Dashboard() {
           </Link>);
       })}
       {!v.assignments.length && <p className="mute">No active projects yet.</p>}
-      {v.assignments.some((a) => a.stage === "mobilized") && !v.openVisitProject &&
-        <p className="small mute">To check in on site, scan the QR sign at the entrance with your phone camera.</p>}
       <p><Link to="/vendor/documents">My documents</Link></p>
       <TeamPanel />
     </div>
   );
+}
+
+// Check-in works from the first sign-in on any assigned project, before onboarding is finished.
+function SiteCheckIn() {
+  const v = useVendor();
+  if (v.openVisitProject) return <div className="panel"><b className="ok-t">You are checked in on site.</b>
+    <p className="small">When you leave, scan the QR sign at the entrance again with your phone camera to check out.</p></div>;
+  if (!v.assignments.length) return null;
+  return <div className="panel"><h3>Site check-in</h3>
+    <p className="small">When you arrive, scan the QR sign at the site entrance with your phone camera. Scan it again when you leave.{v.vendor?.status !== "approved" && " You can check in while your profile is still being completed or approved."}</p></div>;
 }
 
 // ---------- Team (crew) ----------
@@ -267,6 +274,7 @@ function Onboarding() {
       <p className="mute">{steps.filter(Boolean).length} of {steps.length} steps done. Complete each step, then submit your profile to Gohit 360 for approval. You can stop and come back any time.</p>
       {vendor.status === "rejected" && vendor.review_note && <div className="flash err">Returned by Gohit 360: {vendor.review_note}</div>}
 
+      <SiteCheckIn />
       <Step n={1} title="Mobile number" done={!!v.phone} summary={v.phone ?? ""}>
         <form className="inline-form" onSubmit={savePhone}>
           <label>Mobile number with country code<input type="tel" required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+234 803 555 0142" autoComplete="tel" /></label>
@@ -292,7 +300,7 @@ function Onboarding() {
 
       <button className="big-btn" onClick={submit} disabled={busy || !steps.every(Boolean)}>Submit for approval</button>
       {msg && <p className="error">{msg}</p>}
-      <p className="small mute">Optional: add your team now or any time later, so they can check in on site.</p>
+      <p className="small mute">Optional: add your team now or any time later, so they can check in on site once you're mobilized.</p>
       <TeamPanel />
     </div>
   );
@@ -484,11 +492,11 @@ export function VendorProject() {
         </form>)}
       {a.stage === "awaiting_mobilization" && <div className="flash">Contract signed {fmtDate(a.contract_signed_at)}. Gohit 360 will send your mobilization plan.</div>}
 
+      <div className="panel"><h3>Site check-in</h3>
+        <p className="small">{v.openVisitProject === p.id ? "You're checked in. Scan the QR sign at the entrance again with your phone camera to check out." :
+          "When you arrive, scan the QR sign at the site entrance with your phone camera. Scan it again when you leave."}</p></div>
       {a.stage === "mobilized" && (<>
         <div className="panel"><h3>Mobilization plan</h3><p style={{ whiteSpace: "pre-wrap" }}>{a.mobilization_plan}</p></div>
-        <div className="panel"><h3>Site check-in</h3>
-          <p className="small">{v.openVisitProject === p.id ? "You're checked in. Scan the QR sign at the entrance again with your phone camera to check out." :
-            "When you arrive, scan the QR sign at the site entrance with your phone camera. Scan it again when you leave."}</p></div>
         <VendorWeekly projectId={p.id} vendorId={v.vendor.id} timezone={p.timezone} />
       </>)}
     </div>);

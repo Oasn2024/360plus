@@ -95,14 +95,15 @@ export default function ProjectScreen() {
       </Card>)}
       {a.stage === "awaiting_mobilization" && <Notice text={`Contract signed ${fmtDate(a.contract_signed_at)}. Waiting for your mobilization plan.`} />}
 
+      <Card>
+        <H size={16}>Site</H>
+        {v.openVisitProject === p.id
+          ? <Button title="Scan QR to check out" onPress={() => router.push("/scan")} />
+          : <Button title="Scan site QR to check in" onPress={() => router.push("/scan")} disabled={!!v.openVisitProject} />}
+      </Card>
+
       {a.stage === "mobilized" && (<>
         <Card done><H size={16}>Mobilization plan</H><T>{a.mobilization_plan}</T></Card>
-        <Card>
-          <H size={16}>Site</H>
-          {v.openVisitProject === p.id
-            ? <Button title="Scan QR to check out" onPress={() => router.push("/scan")} />
-            : <Button title="Scan site QR to check in" onPress={() => router.push("/scan")} disabled={!!v.openVisitProject} />}
-        </Card>
         <Card>
           <H size={16}>Weekly progress report</H>
           <T small mute>Due Friday 7 pm ({p.timezone} time).</T>

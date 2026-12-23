@@ -26,9 +26,9 @@ Three apps on one free Supabase backend:
 - Sign in with the invited email (this verifies the email).
 - Setup steps: SMS-verified mobile number, trade certification, two government IDs, a utility bill matching the IDs on projects valued at 900,000+ (USD or NGN), then submit for approval.
 - After approval: open contract documents, submit BOQ, sign the contract on screen, receive the mobilization plan.
-- Scan the site QR to check in (GPS recorded; must be within 500 m when site coordinates are set) and to check out with a delivery log and compressed photos.
+- From the first sign-in, even before setup is finished: scan the site QR on any assigned project to check in (GPS recorded; must be within 500 m when site coordinates are set) and to check out with a delivery log and compressed photos.
 - Weekly progress report, due Friday 7 pm in the client's time zone.
-- Document expiry reminders at 30, 14, 7 and 0 days; check-in is blocked while a document is expired.
+- Document expiry reminders at 30, 14, 7 and 0 days; once the profile is approved, check-in is blocked while a required document is expired or rejected.
 
 **Gohit staff (web)**
 - Admins create a personal access code per staff member on the **Staff codes** page (shown once, copy button). Codes look like `GH-7K2M-Q9XD-4HTP`, have 60 random bits and are stored only as a hash.

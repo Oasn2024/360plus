@@ -52,7 +52,7 @@ export default function Home() {
       })}
       {!v.assignments.length && <T mute>No active projects.</T>}
 
-      {v.assignments.some((a) => a.stage === "mobilized") && !v.openVisitProject && (
+      {v.assignments.length > 0 && !v.openVisitProject && (
         <Button title="Scan site QR to check in" onPress={() => router.push("/scan")} disabled={expired.length > 0} />)}
       <View style={{ height: 12 }} />
       <Button title="My documents" ghost onPress={() => router.push("/documents")} />

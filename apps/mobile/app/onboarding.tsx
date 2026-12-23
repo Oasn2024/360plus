@@ -67,6 +67,12 @@ export default function Onboarding() {
       <T mute>{doneCount} of {steps.length} steps done. Complete every step, then submit for Gohit 360 approval.</T>
       {vendor.status === "rejected" && vendor.review_note && <Notice bad text={`Returned by Admin: ${vendor.review_note}`} />}
 
+      {(v.assignments.length > 0 || v.openVisitProject) && (
+        <Card>
+          <T small>{v.openVisitProject ? "You are checked in on site." : "You can check in on site while you finish these steps."}</T>
+          <Button title={v.openVisitProject ? "Scan QR to check out" : "Scan site QR to check in"} onPress={() => router.push("/scan")} />
+        </Card>)}
+
       <Step n={1} title="Verify mobile number" done={v.phoneVerified}>
         <Field label="Mobile number (with country code)" value={phone} onChangeText={setPhone} keyboardType="phone-pad" placeholder="+234 803 555 0142" autoComplete="tel" />
         {!codeSent ? <Button title="Text me a code" onPress={sendCode} busy={busy} disabled={phone.trim().length < 8} /> : (<>

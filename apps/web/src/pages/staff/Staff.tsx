@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import QrScanner, { isSiteToken, ScanButton } from "../../components/QrScanner";
 import { useAuth } from "../../lib/auth";
 import { compressImage, position } from "../../lib/media";
 import { errText, fmtDate, fmtTime, money, receiptTotalError, safeName, supabase } from "../../lib/supabase";
@@ -78,8 +79,9 @@ export function StaffHome() {
         <h1>Hello, {s.me?.full_name}</h1>
         <p className="mute">{s.me?.job_title ?? "Gohit 360 staff"}</p>
         {open ? <div className="panel"><b className="ok-t">You are checked in at {open.name}.</b>
-          <p className="small">When you leave, scan the QR sign at the entrance again with your phone camera to check out.</p></div>
-          : <p className="small mute">To check in on site, scan the QR sign at the entrance with your phone camera.</p>}
+          <p className="small">When you leave, scan the QR sign at the entrance again to check out.</p><ScanButton checkedIn /></div>
+          : s.projects.length > 0 && <div className="panel"><h3>Site check-in</h3>
+            <p className="small">When you arrive, scan the QR sign at the site entrance.</p><ScanButton checkedIn={false} /></div>}
         <h2>Projects</h2>
         {s.projects.map((p) => (
           <Link key={p.id} to={`/staff/projects/${p.id}`} className="panel card-link">
@@ -189,8 +191,9 @@ export function StaffProject() {
         <p className="mute">{p.address}</p>
         {msg && <div className={`flash ${msg.err ? "err" : ""}`}>{msg.t}</div>}
         <div className="panel"><h3>Site check-in</h3>
-          <p className="small">{p.checked_in ? "You're checked in. Scan the QR sign at the entrance again with your phone camera to check out."
-            : "When you arrive, scan the QR sign at the site entrance with your phone camera. Scan it again when you leave."}</p></div>
+          <p className="small">{p.checked_in ? "You're checked in. Scan the QR sign at the entrance again to check out."
+            : "When you arrive, scan the QR sign at the site entrance. Scan it again when you leave."}</p>
+          <ScanButton checkedIn={p.checked_in} /></div>
 
         <div className="tabs" role="tablist">
           {([["report", "Inspection / report"], ["inventory", "Inventory"], ["receipt", "Receipt"]] as [Tab, string][]).map(([k, l]) => (
@@ -245,26 +248,28 @@ export function StaffProject() {
     </Gate>);
 }
 
-// ---------- QR scan landing for staff: /scan?t=<token> ----------
+// ---------- QR scan for staff: /scan opens the camera, /scan?t=<token> is a scanned site sign ----------
 export function StaffScan() {
   const [q] = useSearchParams();
   const token = q.get("t") ?? "";
+  const s = useStaff();
+  if (isSiteToken(token)) return <StaffScanned key={token} token={token} />;
+  return <Gate><QrScanner checkedIn={s.projects.some((p) => p.checked_in)} home="/staff" /></Gate>;
+}
+
+function StaffScanned({ token }: { token: string }) {
   const s = useStaff();
   const nav = useNavigate();
   const [status, setStatus] = useState<{ project_id: string; project_name: string; checked_in_here: boolean; checked_in_elsewhere: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
   const [photos, setPhotos] = useState<Blob[]>([]);
-  const valid = /^[0-9a-f-]{36}$/i.test(token);
 
   const load = useCallback(async () => {
-    if (!valid) return;
     const { data, error } = await supabase.rpc("staff_scan_status", { p_qr: token });
     if (error) setMsg({ t: errText(error), err: true }); else setStatus(data);
-  }, [token, valid]);
+  }, [token]);
   useEffect(() => { if (s.me) load(); }, [load, s.me]);
-
-  if (!valid) return <div className="narrow"><p>This QR link is incomplete. Scan the site sign again.</p></div>;
 
   async function checkIn() {
     setBusy(true); setMsg(null);
@@ -298,7 +303,7 @@ export function StaffScan() {
       <div className="narrow vendor">
         {msg && <div className={`flash ${msg.err ? "err" : ""}`}>{msg.t}</div>}
         {status && status.checked_in_elsewhere && (
-          <div className="panel"><p>You are still checked in at another site. Scan that site's sign to check out first.</p><Link to="/staff">Go to my projects</Link></div>)}
+          <div className="panel"><p>You are still checked in at another site. Scan that site's sign to check out first.</p><ScanButton checkedIn /><Link to="/staff">Go to my projects</Link></div>)}
         {status && !status.checked_in_here && !status.checked_in_elsewhere && (
           <div className="panel stack-form">
             <h1>Check in: {status.project_name}</h1>

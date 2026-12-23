@@ -235,6 +235,44 @@ reset role;
 select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
 create temp table extra as select public.invite_vendor('10000000-0000-0000-0000-000000000001', 'Cool Air', 'hello@coolair.example', 'hvac') as a;
 reset role;
+
+-- an invited contractor can check in before finishing onboarding, but only on site and on their own projects
+grant insert on storage.objects to authenticated;  -- as on Supabase; the row-level policies still apply
+insert into auth.users (id, email, email_confirmed_at) values
+  ('00000000-0000-0000-0000-0000000000a1', 'hello@coolair.example', now()),
+  ('00000000-0000-0000-0000-0000000000a2', 'crew@coolair.example', now());
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+select 'cool air status: ' || status from public.vendors;
+select pg_temp.expect_error('select public.check_in(gen_random_uuid(), 6.4414, 3.4723)', 'not active');
+select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.60, 3.35)', 'not at the site');
+select 'invited checked in: ' || (public.check_in((select qr_token from qr), 6.4414, 3.4723) is not null);
+insert into storage.objects (bucket_id, name) values ('site-photos', '10000000-0000-0000-0000-000000000001/' || public.my_vendor_id() || '/early.jpg');
+select 'invited checked out: ' || (public.check_out((select qr_token from qr), 6.4414, 3.4723, 'Site survey', '{}') is not null);
+-- their crew still waits for mobilization
+select 'crew added: ' || (public.add_team_member('Crew One', 'crew@coolair.example') is not null);
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a2');
+select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.4414, 3.4723)', 'company is not mobilized');
+reset role;
+-- waiting for review, returned: still allowed. Approved without valid documents: blocked.
+update public.vendors set status = 'submitted' where company = 'Cool Air';
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+select 'submitted in/out: ' || (public.check_in((select qr_token from qr), 6.4414, 3.4723) is not null) || (public.check_out((select qr_token from qr), 6.4414, 3.4723, 'x', '{}') is not null);
+reset role;
+update public.vendors set status = 'rejected' where company = 'Cool Air';
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+select 'returned in/out: ' || (public.check_in((select qr_token from qr), 6.4414, 3.4723) is not null) || (public.check_out((select qr_token from qr), 6.4414, 3.4723, 'x', '{}') is not null);
+reset role;
+update public.vendors set status = 'approved' where company = 'Cool Air';
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.4414, 3.4723)', 'expired');
+reset role;
+update public.vendors set status = 'invited' where company = 'Cool Air';
+-- someone who was never invited stays out
+select pg_temp.as_user('00000000-0000-0000-0000-000000000004');
+select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.4414, 3.4723)', 'Vendors only');
+reset role;
+
 select pg_temp.as_user('00000000-0000-0000-0000-000000000002');
 select pg_temp.expect_error($q$select public.remove_vendor_from_project((select a from extra), 'x')$q$, 'No permission');
 reset role;
@@ -242,6 +280,9 @@ select pg_temp.as_user('00000000-0000-0000-0000-000000000001');
 select pg_temp.expect_error($q$select public.remove_vendor_from_project((select a from extra), '')$q$, 'Give a reason');
 select public.remove_vendor_from_project((select a from extra), 'Duplicate invite');
 select pg_temp.expect_error($q$select public.remove_vendor_from_project((select a from extra), 'again')$q$, 'not on the project');
+reset role;
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000a1');
+select pg_temp.expect_error('select public.check_in((select qr_token from qr), 6.4414, 3.4723)', 'not assigned to this project');
 reset role;
 select 'vendors on project: ' || string_agg(v.company, ', ') from public.project_vendors pv join public.vendors v on v.id = pv.vendor_id;
 select 'removal logged: ' || summary from public.admin_activity where summary like 'Removed%';

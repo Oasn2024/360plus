@@ -6,6 +6,7 @@ import ProjectFinance from "../../components/ProjectFinance";
 import PhotoGrid from "../../components/PhotoGrid";
 import ProjectPayments from "../../components/ProjectPayments";
 import QrSign from "../../components/QrSign";
+import SiteLogSummary from "../../components/SiteLogSummary";
 import StaffActivity from "../../components/StaffActivity";
 import WeeklyReports, { WEEKLY_COLS, type Weekly } from "../../components/WeeklyReports";
 import { can, useAuth } from "../../lib/auth";
@@ -302,6 +303,8 @@ export default function ProjectDetail() {
           <label>Trade<select name="trade">{Object.entries(TRADES).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
           <button className="ghost">Invite approved vendor</button>
         </form>)}
+
+      <SiteLogSummary projectId={p.id} vendors={as.filter((a) => a.vendors.status !== "rejected").map((a) => ({ id: a.vendors.id, company: a.vendors.company }))} />
 
       <h2>Site activity <span className="small mute">· Admin only</span></h2>
       <div className="scroll"><table>

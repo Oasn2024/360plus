@@ -23,7 +23,12 @@ export function periodBounds(from: string, to: string): [string, string] {
 
 export const PERIOD_LABEL: Record<Period, string> = { week: "Weekly", month: "Monthly", year: "Annual" };
 
-export const csvCell = (v: unknown) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+// Text typed by vendors or staff that starts like a formula gets a leading ' so a spreadsheet shows it instead of running it.
+export const csvCell = (v: unknown) => {
+  let s = String(v ?? "");
+  if (/^[=+\-@\t\r]/.test(s) && !/^-?[\d.]+$/.test(s)) s = "'" + s;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
 export function downloadCsv(name: string, rows: unknown[][]) {
   const url = URL.createObjectURL(new Blob([rows.map((r) => r.map(csvCell).join(",")).join("\n")], { type: "text/csv" }));
   const a = document.createElement("a"); a.href = url; a.download = name; a.click();

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import SignaturePad, { type SignaturePadHandle } from "../../components/SignaturePad";
+import QrScanner, { isSiteToken, ScanButton } from "../../components/QrScanner";
 import VendorWeekly from "./VendorWeekly";
 import { useAuth } from "../../lib/auth";
 import { buildContractPdf } from "../../lib/contractPdf";
@@ -130,10 +131,10 @@ function Dashboard() {
 function SiteCheckIn() {
   const v = useVendor();
   if (v.openVisitProject) return <div className="panel"><b className="ok-t">You are checked in on site.</b>
-    <p className="small">When you leave, scan the QR sign at the entrance again with your phone camera to check out.</p></div>;
+    <p className="small">When you leave, scan the QR sign at the entrance again to check out.</p><ScanButton checkedIn /></div>;
   if (!v.assignments.length) return null;
   return <div className="panel"><h3>Site check-in</h3>
-    <p className="small">When you arrive, scan the QR sign at the site entrance with your phone camera. Scan it again when you leave.{v.vendor?.status !== "approved" && " You can check in while your profile is still being completed or approved."}</p></div>;
+    <p className="small">When you arrive, scan the QR sign at the site entrance. Scan it again when you leave.{v.vendor?.status !== "approved" && " You can check in while your profile is still being completed or approved."}</p><ScanButton checkedIn={false} /></div>;
 }
 
 // ---------- Team (crew) ----------
@@ -196,8 +197,8 @@ function CrewHome() {
       <h1>{c.full_name}</h1>
       <p className="mute">Team member of {c.company}</p>
       {v.openVisitProject ? <div className="panel"><b className="ok-t">You are checked in on site.</b>
-        <p className="small">When you leave, scan the QR sign at the entrance again with your phone camera to check out.</p></div>
-        : <div className="panel"><p className="small">When you arrive on site, scan the QR sign at the entrance with your phone camera. Scan it again when you leave.</p></div>}
+        <p className="small">When you leave, scan the QR sign at the entrance again to check out.</p><ScanButton checkedIn /></div>
+        : <div className="panel"><p className="small">When you arrive on site, scan the QR sign at the entrance. Scan it again when you leave.</p><ScanButton checkedIn={false} /></div>}
       <h2>Sites you can check in at</h2>
       {c.projects.map((p) => <div key={p.id} className="panel"><b>{p.name}</b><div className="small mute">{p.address}</div></div>)}
       {!c.projects.length && <p className="mute">None yet. You can check in once {c.company} is mobilized on a project.</p>}
@@ -493,8 +494,9 @@ export function VendorProject() {
       {a.stage === "awaiting_mobilization" && <div className="flash">Contract signed {fmtDate(a.contract_signed_at)}. Gohit 360 will send your mobilization plan.</div>}
 
       <div className="panel"><h3>Site check-in</h3>
-        <p className="small">{v.openVisitProject === p.id ? "You're checked in. Scan the QR sign at the entrance again with your phone camera to check out." :
-          "When you arrive, scan the QR sign at the site entrance with your phone camera. Scan it again when you leave."}</p></div>
+        <p className="small">{v.openVisitProject === p.id ? "You're checked in. Scan the QR sign at the entrance again to check out." :
+          "When you arrive, scan the QR sign at the site entrance. Scan it again when you leave."}</p>
+        <ScanButton checkedIn={v.openVisitProject === p.id} /></div>
       {a.stage === "mobilized" && (<>
         <div className="panel"><h3>Mobilization plan</h3><p style={{ whiteSpace: "pre-wrap" }}>{a.mobilization_plan}</p></div>
         <VendorWeekly projectId={p.id} vendorId={v.vendor.id} timezone={p.timezone} />
@@ -502,7 +504,7 @@ export function VendorProject() {
     </div>);
 }
 
-// ---------- QR scan landing: /scan?t=<token> ----------
+// ---------- QR scan: /scan opens the camera, /scan?t=<token> is a scanned site sign ----------
 function position(): Promise<{ lat: number; lng: number }> {
   return new Promise((ok, fail) => {
     if (!navigator.geolocation) return fail(new Error("This browser can't share your location."));
@@ -517,13 +519,18 @@ export function VendorScan() {
   const [q] = useSearchParams();
   const token = q.get("t") ?? "";
   const v = useVendor();
+  if (isSiteToken(token)) return <VendorScanned key={token} token={token} />;
+  return <Gate crewOk><QrScanner checkedIn={!!v.openVisitProject} home="/vendor" /></Gate>;
+}
+
+function VendorScanned({ token }: { token: string }) {
+  const v = useVendor();
   const nav = useNavigate();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
   const [photos, setPhotos] = useState<Blob[]>([]);
 
   if (v.loading) return <p className="mute">Loading…</p>;
-  if (!/^[0-9a-f-]{36}$/i.test(token)) return <div className="narrow"><p>This QR link is incomplete. Scan the site sign again.</p></div>;
   const checkingOut = !!v.openVisitProject;
   const companyId = v.vendor?.id ?? v.crew?.vendor_id;
 

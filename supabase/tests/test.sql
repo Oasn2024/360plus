@@ -670,4 +670,23 @@ select 'old code dead: ' || (public.staff_code_sign_in(r ->> 'code', '6.6.6.7') 
 reset role;
 select 'staff activity: ' || string_agg(summary, '; ' order by id) from public.admin_activity where entity = 'staff_members';
 
+-- site logs per person: Admins read every staff and vendor visit with names; others at most their own
+insert into public.vendors (id, company, trade, email) values ('20000000-0000-0000-0000-0000000000b1', 'Other Co', 'other', 'other@other.example');
+insert into public.site_visits (project_id, vendor_id, check_out_at)
+  select '10000000-0000-0000-0000-0000000000a1', id, now() from public.vendors where id = '20000000-0000-0000-0000-0000000000b1' or user_id = '00000000-0000-0000-0000-000000000003';
+create function pg_temp.logs_seen(uid uuid, want_vendor int, want_staff int) returns text language plpgsql as $$
+declare v int; s int;
+begin
+  perform pg_temp.as_user(uid);
+  select count(*) into v from public.site_visits x join public.vendors on vendors.id = x.vendor_id where project_id = '10000000-0000-0000-0000-0000000000a1';
+  select count(*) into s from public.staff_visits x join public.staff_members m on m.id = x.staff_id where project_id = '10000000-0000-0000-0000-0000000000a1';
+  reset role;
+  if (v, s) is distinct from (want_vendor, want_staff) then raise exception 'site logs for %: saw % vendor, % staff visits', uid, v, s; end if;
+  return 'ok: site logs ' || v || ' vendor, ' || s || ' staff';
+end $$;
+select pg_temp.logs_seen('00000000-0000-0000-0000-000000000002', 2, 1);  -- Admin without extra permissions
+select pg_temp.logs_seen('00000000-0000-0000-0000-000000000003', 1, 0);  -- vendor: own company only
+select pg_temp.logs_seen('00000000-0000-0000-0000-0000000000f1', 0, 1);  -- staff: own only
+select pg_temp.logs_seen('00000000-0000-0000-0000-000000000005', 0, 0);  -- client: none
+
 select 'ALL TESTS PASSED';

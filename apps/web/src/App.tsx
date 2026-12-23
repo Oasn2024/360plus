@@ -4,6 +4,7 @@ import { supabase } from "./lib/supabase";
 import Login from "./pages/Login";
 import Projects from "./pages/admin/Projects";
 import ProjectDetail from "./pages/admin/ProjectDetail";
+import SiteLogs from "./pages/admin/SiteLogs";
 import Team from "./pages/admin/Team";
 import Ledger from "./pages/admin/Ledger";
 import ActivityPage from "./pages/admin/Activity";
@@ -42,6 +43,7 @@ export default function App() {
             <>
               <Route path="/admin" element={<Projects />} />
               <Route path="/admin/projects/:id" element={<ProjectDetail />} />
+              <Route path="/admin/projects/:id/site-logs" element={<SiteLogs />} />
               <Route path="/admin/team" element={<Team />} />
               <Route path="/admin/ledger" element={<Ledger />} />
               <Route path="/admin/activity" element={<ActivityPage />} />

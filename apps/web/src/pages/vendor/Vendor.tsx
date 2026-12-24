@@ -6,6 +6,7 @@ import VendorWeekly from "./VendorWeekly";
 import { useAuth } from "../../lib/auth";
 import { buildContractPdf } from "../../lib/contractPdf";
 import { compressImage } from "../../lib/image";
+import { phoneLocation } from "../../lib/media";
 import { daysUntil, errText, fmtDate, money, safeName, signedUrl, supabase, TRADES } from "../../lib/supabase";
 
 // Contractor (vendor) portal: the same steps as the phone app, in any phone or computer browser.
@@ -505,16 +506,6 @@ export function VendorProject() {
 }
 
 // ---------- QR scan: /scan opens the camera, /scan?t=<token> is a scanned site sign ----------
-function position(): Promise<{ lat: number; lng: number }> {
-  return new Promise((ok, fail) => {
-    if (!navigator.geolocation) return fail(new Error("This browser can't share your location."));
-    navigator.geolocation.getCurrentPosition(
-      (p) => ok({ lat: p.coords.latitude, lng: p.coords.longitude }),
-      () => fail(new Error("Allow location access so we can confirm you're at the site, then try again.")),
-      { enableHighAccuracy: true, timeout: 20000 });
-  });
-}
-
 export function VendorScan() {
   const [q] = useSearchParams();
   const token = q.get("t") ?? "";
@@ -537,7 +528,7 @@ function VendorScanned({ token }: { token: string }) {
   async function checkIn() {
     setBusy(true); setMsg(null);
     try {
-      const { lat, lng } = await position();
+      const { lat, lng } = await phoneLocation();
       const { error } = await supabase.rpc("check_in", { p_qr: token, lat, lng });
       if (error) throw error;
       await v.reload();
@@ -555,6 +546,7 @@ function VendorScanned({ token }: { token: string }) {
     const log = String(new FormData(e.currentTarget).get("log")).trim();
     setBusy(true); setMsg(null);
     try {
+      const { lat, lng } = await phoneLocation();
       const pid = v.openVisitProject!, vid = companyId!, paths: string[] = [];
       for (const [i, b] of photos.entries()) {
         const path = `${pid}/${vid}/${Date.now()}-${i}.jpg`;
@@ -562,8 +554,6 @@ function VendorScanned({ token }: { token: string }) {
         if (up.error) throw up.error;
         paths.push(path);
       }
-      let lat: number | null = null, lng: number | null = null;
-      try { ({ lat, lng } = await position()); } catch { /* location is optional at check-out */ }
       const { error } = await supabase.rpc("check_out", { p_qr: token, lat, lng, log, photos: paths });
       if (error) throw error;
       await v.reload();
@@ -580,7 +570,7 @@ function VendorScanned({ token }: { token: string }) {
           <div className="panel stack-form">
             <h1>Check in on site</h1>
             <p>We'll record your arrival time and confirm your location matches the site. Your browser will ask to share your location.</p>
-            <button className="big-btn" onClick={checkIn} disabled={busy}>{busy ? "Recording…" : "Check in now"}</button>
+            <button className="big-btn" onClick={checkIn} disabled={busy}>{busy ? "Getting your location…" : "Check in now"}</button>
             <Link to="/vendor">Go to my projects</Link>
           </div>
         ) : (
@@ -589,7 +579,8 @@ function VendorScanned({ token }: { token: string }) {
             <label>Work done and materials delivered today<textarea name="log" required rows={4} /></label>
             <label>Site photos (up to 8)<input type="file" accept="image/*" multiple onChange={(e) => addPhotos(e.target.files)} /></label>
             <p className="small mute">{photos.length} photo{photos.length === 1 ? "" : "s"} attached</p>
-            <button className="big-btn" disabled={busy}>{busy ? "Sending…" : "Check out"}</button>
+            <p className="small mute">We'll record your phone's location when you check out.</p>
+            <button className="big-btn" disabled={busy}>{busy ? "Getting your location…" : "Check out"}</button>
           </form>
         )}
       </div>

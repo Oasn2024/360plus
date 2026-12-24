@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import QrScanner, { isSiteToken, ScanButton } from "../../components/QrScanner";
 import { useAuth } from "../../lib/auth";
-import { compressImage, position } from "../../lib/media";
+import { compressImage, phoneLocation, position } from "../../lib/media";
 import { errText, fmtDate, fmtTime, money, receiptTotalError, safeName, supabase } from "../../lib/supabase";
 
 // Gohit staff portal: staff sign in with the personal code an Admin gave them and work on any active project.
@@ -274,7 +274,7 @@ function StaffScanned({ token }: { token: string }) {
   async function checkIn() {
     setBusy(true); setMsg(null);
     try {
-      const { lat, lng } = await position();
+      const { lat, lng } = await phoneLocation();
       const { error } = await supabase.rpc("staff_check_in", { p_qr: token, lat, lng });
       if (error) throw error;
       await Promise.all([load(), s.reload()]);
@@ -287,9 +287,8 @@ function StaffScanned({ token }: { token: string }) {
     const log = String(new FormData(e.currentTarget).get("log")).trim();
     setBusy(true); setMsg(null);
     try {
+      const { lat, lng } = await phoneLocation();
       const paths = await uploadAll(status!.project_id, s.me!.id, photos);
-      let lat: number | null = null, lng: number | null = null;
-      try { ({ lat, lng } = await position()); } catch { /* location is optional at check-out */ }
       const { error } = await supabase.rpc("staff_check_out", { p_qr: token, lat, lng, log, photos: paths });
       if (error) throw error;
       await s.reload();
@@ -308,7 +307,7 @@ function StaffScanned({ token }: { token: string }) {
           <div className="panel stack-form">
             <h1>Check in: {status.project_name}</h1>
             <p>We'll record your arrival time and confirm your location matches the site. Your browser will ask to share your location.</p>
-            <button className="big-btn" onClick={checkIn} disabled={busy}>{busy ? "Recording…" : "Check in now"}</button>
+            <button className="big-btn" onClick={checkIn} disabled={busy}>{busy ? "Getting your location…" : "Check in now"}</button>
             <Link to={`/staff/projects/${status.project_id}`}>Submit a report, inventory or receipt instead</Link>
           </div>)}
         {status && status.checked_in_here && (
@@ -316,7 +315,8 @@ function StaffScanned({ token }: { token: string }) {
             <h1>Check out: {status.project_name}</h1>
             <label>What you did on site today<textarea name="log" required rows={4} /></label>
             <PhotoPicker photos={photos} setPhotos={setPhotos} />
-            <button className="big-btn" disabled={busy}>{busy ? "Sending…" : "Check out"}</button>
+            <p className="small mute">We'll record your phone's location when you check out.</p>
+            <button className="big-btn" disabled={busy}>{busy ? "Getting your location…" : "Check out"}</button>
             <Link to={`/staff/projects/${status.project_id}`}>Submit a report, inventory or receipt first</Link>
           </form>)}
       </div>
